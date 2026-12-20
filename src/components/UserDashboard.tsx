@@ -67,6 +67,7 @@ import { AnimatedLogo } from './AnimatedLogo.tsx';
 import { getCategoryIcon } from '../lib/icons.tsx';
 import { ServiceCategoryIcon } from './ServiceCategoryIcon.tsx';
 import { normalizeWebsiteThemeId } from '../lib/theme.ts';
+import { clampDiscountPercent, getDiscountedRate, formatDiscountLabel } from '../lib/pricing.ts';
 import {
   TikTokColorIcon,
   TikTokIcon,
@@ -1324,7 +1325,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
   const estimatedPrice = useMemo(() => {
     return selectedService
-      ? ((Number(newOrder.quantity) || 0) / 1000) * selectedService.pricePerThousand
+      ? ((Number(newOrder.quantity) || 0) / 1000) *
+          getDiscountedRate(selectedService.pricePerThousand, selectedService.discountPercent)
       : 0;
   }, [selectedService, newOrder.quantity]);
 
@@ -2517,7 +2519,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                   )}
                                 </div>
                                 <div className="text-right shrink-0 tabular-nums font-bold">
-                                  <span className={isDarkMode ? 'text-emerald-400 font-bold' : 'text-emerald-700 font-bold'}>{formatAmount(srv.pricePerThousand)}</span>
+                                  {clampDiscountPercent(srv.discountPercent) > 0 ? (
+                                    <>
+                                      <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[9px] font-black mb-0.5">
+                                        {formatDiscountLabel(srv.discountPercent)}
+                                      </span>
+                                      <div className="flex items-center justify-end gap-1">
+                                        <span className={`text-[10px] line-through ${isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                                          {formatAmount(srv.pricePerThousand)}
+                                        </span>
+                                        <span className={isDarkMode ? 'text-emerald-400 font-bold' : 'text-emerald-700 font-bold'}>
+                                          {formatAmount(getDiscountedRate(srv.pricePerThousand, srv.discountPercent))}
+                                        </span>
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <span className={isDarkMode ? 'text-emerald-400 font-bold' : 'text-emerald-700 font-bold'}>{formatAmount(srv.pricePerThousand)}</span>
+                                  )}
                                   <span className={`block text-[10px] ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>/ 1K</span>
                                 </div>
                               </button>
@@ -2693,8 +2711,20 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             : 'No services in this category'}
                         </span>
                         {selectedService && (
-                          <span className={`text-xs tabular-nums font-bold block mt-0.5 ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                            {formatAmount(selectedService.pricePerThousand)} / 1,000
+                          <span className="inline-flex flex-wrap items-center gap-1.5 text-xs tabular-nums font-bold mt-0.5">
+                            {clampDiscountPercent(selectedService.discountPercent) > 0 && (
+                              <span className={`line-through font-semibold ${isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                                {formatAmount(selectedService.pricePerThousand)}
+                              </span>
+                            )}
+                            <span className={isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}>
+                              {formatAmount(getDiscountedRate(selectedService.pricePerThousand, selectedService.discountPercent))} / 1,000
+                            </span>
+                            {clampDiscountPercent(selectedService.discountPercent) > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 text-[10px] font-black">
+                                {formatDiscountLabel(selectedService.discountPercent)}
+                              </span>
+                            )}
                           </span>
                         )}
                       </div>
@@ -2771,9 +2801,21 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                       </span>
                                     </div>
                                     <div className="text-right shrink-0 tabular-nums font-extrabold">
-                                      <span className={isSrvSelected ? 'text-white' : isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}>
-                                        {formatAmount(s.pricePerThousand)}
-                                      </span>
+                                      {clampDiscountPercent(s.discountPercent) > 0 && (
+                                        <span className={`block text-[9px] font-black mb-0.5 ${isSrvSelected ? 'text-yellow-200' : 'text-emerald-500'}`}>
+                                          {formatDiscountLabel(s.discountPercent)}
+                                        </span>
+                                      )}
+                                      <div className="flex items-center justify-end gap-1">
+                                        {clampDiscountPercent(s.discountPercent) > 0 && (
+                                          <span className={`text-[10px] line-through font-semibold ${isSrvSelected ? 'text-white/65' : isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                                            {formatAmount(s.pricePerThousand)}
+                                          </span>
+                                        )}
+                                        <span className={isSrvSelected ? 'text-white' : isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}>
+                                          {formatAmount(getDiscountedRate(s.pricePerThousand, s.discountPercent))}
+                                        </span>
+                                      </div>
                                       <span className={`block text-[10px] ${isSrvSelected ? 'text-white/85' : isDarkMode ? 'text-gray-400' : 'text-stone-600'}`}>/ 1K</span>
                                     </div>
                                   </button>
@@ -3037,8 +3079,22 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 : 'border-[#EAE3D2] text-stone-700'
                             }`}
                           >
-                            <span>
-                              Rate: <strong className={`tabular-nums ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>{formatAmount(selectedService.pricePerThousand)}</strong> per 1K
+                            <span className="inline-flex flex-wrap items-center gap-1.5">
+                              Rate:{' '}
+                              {clampDiscountPercent(selectedService.discountPercent) > 0 && (
+                                <span className={`line-through tabular-nums ${isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                                  {formatAmount(selectedService.pricePerThousand)}
+                                </span>
+                              )}
+                              <strong className={`tabular-nums ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>
+                                {formatAmount(getDiscountedRate(selectedService.pricePerThousand, selectedService.discountPercent))}
+                              </strong>{' '}
+                              per 1K
+                              {clampDiscountPercent(selectedService.discountPercent) > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 text-[10px] font-black">
+                                  {formatDiscountLabel(selectedService.discountPercent)}
+                                </span>
+                              )}
                             </span>
                             {Number(user.balance || 0) < Number(estimatedPrice || 0) - 0.0001 ? (
                               <span className="text-[#FF3030] font-bold">
@@ -3109,10 +3165,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                     <div className="flex justify-between items-center pt-3">
                       <span className={isDarkMode ? 'text-gray-400 font-medium' : 'text-stone-600 font-medium'}>Rate / 1000</span>
-                      <span className={`tabular-nums font-extrabold ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>
-                        {selectedService ? formatAmount(selectedService.pricePerThousand) : formatAmount(0)}
+                      <span className={`inline-flex items-center gap-1.5 tabular-nums font-extrabold ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>
+                        {selectedService && clampDiscountPercent(selectedService.discountPercent) > 0 && (
+                          <span className={`text-xs line-through font-semibold ${isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                            {formatAmount(selectedService.pricePerThousand)}
+                          </span>
+                        )}
+                        <span>
+                          {selectedService
+                            ? formatAmount(getDiscountedRate(selectedService.pricePerThousand, selectedService.discountPercent))
+                            : formatAmount(0)}
+                        </span>
                       </span>
                     </div>
+                    {selectedService && clampDiscountPercent(selectedService.discountPercent) > 0 && (
+                      <div className="flex justify-between items-center pt-3">
+                        <span className={isDarkMode ? 'text-emerald-400 font-bold' : 'text-emerald-700 font-bold'}>Service Discount</span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-500 text-[11px] font-black tabular-nums">
+                          {formatDiscountLabel(selectedService.discountPercent)}
+                        </span>
+                      </div>
+                    )}
 
                     {selectedServiceTiming && (
                       <>
@@ -3723,8 +3796,22 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             </h3>
                           </div>
                           <div className="text-right shrink-0">
-                            <div className={`tabular-nums font-extrabold text-sm ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                              {formatAmount(s.pricePerThousand)}
+                            {clampDiscountPercent(s.discountPercent) > 0 && (
+                              <div className="mb-0.5">
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 text-[9px] font-black">
+                                  {formatDiscountLabel(s.discountPercent)}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex items-center justify-end gap-1.5">
+                              {clampDiscountPercent(s.discountPercent) > 0 && (
+                                <span className={`tabular-nums text-[11px] line-through font-semibold ${isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                                  {formatAmount(s.pricePerThousand)}
+                                </span>
+                              )}
+                              <span className={`tabular-nums font-extrabold text-sm ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                                {formatAmount(getDiscountedRate(s.pricePerThousand, s.discountPercent))}
+                              </span>
                             </div>
                             <div className={`text-[10px] font-semibold ${isDarkMode ? 'text-gray-400' : 'text-stone-600'}`}>per 1K</div>
                           </div>
@@ -3818,7 +3905,23 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             <td className={`px-4 py-3 font-semibold ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>
                               <span>{s.name}</span>
                             </td>
-                            <td className={`px-4 py-3 text-right tabular-nums font-extrabold ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>{formatAmount(s.pricePerThousand)}</td>
+                            <td className={`px-4 py-3 text-right tabular-nums font-extrabold whitespace-nowrap ${isDarkMode ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                              {clampDiscountPercent(s.discountPercent) > 0 ? (
+                                <div className="flex flex-col items-end">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-500 text-[10px] font-black">
+                                      {formatDiscountLabel(s.discountPercent)}
+                                    </span>
+                                    <span className={`text-[11px] line-through font-semibold ${isDarkMode ? 'text-gray-400' : 'text-stone-400'}`}>
+                                      {formatAmount(s.pricePerThousand)}
+                                    </span>
+                                  </div>
+                                  <span>{formatAmount(getDiscountedRate(s.pricePerThousand, s.discountPercent))}</span>
+                                </div>
+                              ) : (
+                                formatAmount(s.pricePerThousand)
+                              )}
+                            </td>
                             <td className={`px-4 py-3 text-center tabular-nums font-semibold ${isDarkMode ? 'text-gray-300' : 'text-stone-600'}`}>{s.minAmount} / {s.maxAmount}</td>
                             <td className="px-4 py-3 text-center whitespace-nowrap">
                               <div className="flex flex-col items-center gap-1">

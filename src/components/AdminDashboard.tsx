@@ -72,6 +72,7 @@ import {
   applyThemeVariables,
   normalizeWebsiteThemeId,
 } from '../lib/theme.ts';
+import { clampDiscountPercent, getDiscountedRate, formatDiscountLabel } from '../lib/pricing.ts';
 const AdminAnalyticsCharts = lazy(() =>
   import('./AdminAnalyticsCharts.tsx').then((m) => ({ default: m.AdminAnalyticsCharts }))
 );
@@ -247,11 +248,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     providerServiceId: '',
     providerRate: '',
     profitPercent: '',
+    discountPercent: '',
     icon: '',
   });
   
   // Editing Service State
   const [selectedServiceForEdit, setSelectedServiceForEdit] = useState<Service | null>(null);
+  // Quick & Bulk Service Discount State
+  const [quickDiscountService, setQuickDiscountService] = useState<Service | null>(null);
+  const [quickDiscountInput, setQuickDiscountInput] = useState<string>('0');
+  const [bulkDiscountInput, setBulkDiscountInput] = useState<string>('');
 
   // SMM Provider Services Importer State
   const [serviceSubTab, setServiceSubTab] = useState<'catalog' | 'importer'>('catalog');
@@ -1437,6 +1443,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
           providerServiceId: newService.providerServiceId || null,
           providerRate: newService.providerRate !== '' ? parseFloat(newService.providerRate) : null,
           profitPercent: newService.profitPercent !== '' ? parseFloat(newService.profitPercent) : null,
+          discountPercent: newService.discountPercent !== '' ? clampDiscountPercent(newService.discountPercent) : 0,
           icon: newService.icon || null,
         }),
       });
@@ -1453,6 +1460,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
           providerServiceId: '',
           providerRate: '',
           profitPercent: '',
+          discountPercent: '',
           icon: '',
         });
         notifyCatalogChanged();
@@ -2048,6 +2056,95 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       }
     } catch (err) {
       showError('Error bulk deleting selected services.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Quick Single-Service Discount
+  const handleApplyQuickDiscount = async (serviceId: number, rawPercent: string | number) => {
+    const parsed = Number(rawPercent);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 99) {
+      showError('Discount percent must be between 0 and 99.');
+      return;
+    }
+    const discountPercent = clampDiscountPercent(parsed);
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/admin/services/${serviceId}/discount`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ discountPercent }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setServices((prev) =>
+          prev.map((s) => (s.id === serviceId ? { ...s, discountPercent } : s))
+        );
+        setQuickDiscountService(null);
+        showSuccess(
+          discountPercent > 0
+            ? `${discountPercent}% discount applied! User Panel updated.`
+            : 'Discount removed from service.'
+        );
+        notifyCatalogChanged();
+        fetchAdminData();
+      } else {
+        showError(data.error || 'Failed to update discount.');
+      }
+    } catch {
+      showError('Error updating service discount.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Bulk Discount for Selected Services
+  const handleBulkApplyDiscount = async (overridePercent?: number) => {
+    if (selectedServiceIds.length === 0) return;
+    const rawVal = overridePercent !== undefined ? overridePercent : bulkDiscountInput;
+    if (rawVal === '') {
+      showError('Enter a discount percentage (0–99).');
+      return;
+    }
+    const parsed = Number(rawVal);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 99) {
+      showError('Discount percent must be between 0 and 99.');
+      return;
+    }
+    const discountPercent = clampDiscountPercent(parsed);
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/services/bulk-discount', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ serviceIds: selectedServiceIds, discountPercent }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const idSet = new Set(selectedServiceIds);
+        setServices((prev) =>
+          prev.map((s) => (idSet.has(s.id) ? { ...s, discountPercent } : s))
+        );
+        setBulkDiscountInput('');
+        showSuccess(
+          discountPercent > 0
+            ? `Applied ${discountPercent}% discount to ${data.count || selectedServiceIds.length} services.`
+            : `Removed discount from ${data.count || selectedServiceIds.length} services.`
+        );
+        notifyCatalogChanged();
+        fetchAdminData();
+      } else {
+        showError(data.error || 'Failed to apply bulk discount.');
+      }
+    } catch {
+      showError('Error applying bulk discount.');
     } finally {
       setLoading(false);
     }
@@ -5878,6 +5975,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     </div>
                   )}
 
+                  <div>
+                    <label className="block text-[10px] font-bold text-emerald-400 uppercase tracking-wide mb-2 flex items-center gap-1">
+                      <Percent className="w-3 h-3" />
+                      <span>User Discount (%) &middot; Optional</span>
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="99"
+                      placeholder="0 (no discount)"
+                      value={newService.discountPercent}
+                      onChange={(e) => setNewService({ ...newService, discountPercent: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#0b101f] border border-emerald-500/30 text-white font-mono text-xs focus:outline-none focus:border-emerald-400"
+                    />
+                    {Number(newService.price) > 0 && clampDiscountPercent(newService.discountPercent) > 0 && (
+                      <p className="text-[10px] text-emerald-300 mt-1 font-mono">
+                        User pays: ₹{getDiscountedRate(Number(newService.price), Number(newService.discountPercent)).toFixed(2)} / 1K ({formatDiscountLabel(Number(newService.discountPercent))})
+                      </p>
+                    )}
+                  </div>
+
                   <button type="submit" className="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs transition-colors shadow-md">
                     Publish Service
                   </button>
@@ -6019,50 +6138,82 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         )}
                       </div>
 
-                      {/* Bulk Delete Bar for Services */}
+                      {/* Bulk Discount & Delete Bar for Services */}
                       {selectedServiceIds.length > 0 && (
-                        <div className="flex items-center space-x-2 bg-red-500/10 border border-red-500/20 px-3 py-1.5 rounded-xl">
-                          <span className="text-xs font-bold text-red-300">
-                            {selectedServiceIds.length} services selected
+                        <div className="flex flex-wrap items-center gap-2 bg-purple-500/10 border border-purple-500/25 px-3 py-2 rounded-xl">
+                          <span className="text-xs font-bold text-purple-200">
+                            {selectedServiceIds.length} selected
                           </span>
 
-                          {showBulkDeleteServicesConfirm ? (
-                            <div className="flex items-center space-x-1.5 pl-2 border-l border-red-500/30">
-                              <span className="text-[10px] text-red-200 font-bold">Delete permanently?</span>
-                              <button
-                                type="button"
-                                onClick={handleBulkDeleteServices}
-                                className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-500 text-white rounded-lg font-bold transition-all shadow cursor-pointer"
-                              >
-                                Yes, Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setShowBulkDeleteServicesConfirm(false)}
-                                className="px-2 py-1 text-[10px] bg-gray-600 hover:bg-gray-500 text-white rounded-lg font-bold transition-all cursor-pointer"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="flex items-center space-x-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setShowBulkDeleteServicesConfirm(true)}
-                                className="flex items-center space-x-1 px-3 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] transition-all shadow cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Delete Selected</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedServiceIds([])}
-                                className="text-[11px] text-gray-400 hover:text-white px-1 cursor-pointer"
-                              >
-                                Deselect All
-                              </button>
-                            </div>
-                          )}
+                          {/* Quick Bulk Discount Control */}
+                          <div className="flex items-center gap-1.5 pl-2 border-l border-white/15">
+                            <Percent className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <input
+                              type="number"
+                              min="0"
+                              max="99"
+                              step="0.5"
+                              placeholder="% Off"
+                              value={bulkDiscountInput}
+                              onChange={(e) => setBulkDiscountInput(e.target.value)}
+                              className="w-16 px-2 py-1 rounded-lg bg-[#0b101f] border border-emerald-500/40 text-white text-[11px] font-mono focus:outline-none focus:border-emerald-400"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleBulkApplyDiscount()}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-all shadow cursor-pointer"
+                            >
+                              Apply Discount
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleBulkApplyDiscount(0)}
+                              title="Remove discount from selected services"
+                              className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-gray-200 font-bold text-[11px] transition-all cursor-pointer"
+                            >
+                              Clear %
+                            </button>
+                          </div>
+
+                          <div className="pl-2 border-l border-red-500/30">
+                            {showBulkDeleteServicesConfirm ? (
+                              <div className="flex items-center space-x-1.5">
+                                <span className="text-[10px] text-red-200 font-bold">Delete permanently?</span>
+                                <button
+                                  type="button"
+                                  onClick={handleBulkDeleteServices}
+                                  className="px-2.5 py-1 text-[10px] bg-red-600 hover:bg-red-500 text-white rounded-lg font-bold transition-all shadow cursor-pointer"
+                                >
+                                  Yes, Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowBulkDeleteServicesConfirm(false)}
+                                  className="px-2 py-1 text-[10px] bg-gray-600 hover:bg-gray-500 text-white rounded-lg font-bold transition-all cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center space-x-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowBulkDeleteServicesConfirm(true)}
+                                  className="flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] transition-all shadow cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedServiceIds([])}
+                                  className="text-[11px] text-gray-400 hover:text-white px-1 cursor-pointer"
+                                >
+                                  Deselect
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -6225,7 +6376,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                   </div>
                                 </td>
                                 <td className="px-6 py-4 text-right font-mono">
-                                  <div className="text-emerald-400 font-bold">₹{srv.pricePerThousand.toFixed(2)}</div>
+                                  {clampDiscountPercent(srv.discountPercent) > 0 ? (
+                                    <div className="flex flex-col items-end">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                                          -{clampDiscountPercent(srv.discountPercent)}%
+                                        </span>
+                                        <span className="text-[11px] text-gray-400 line-through">
+                                          ₹{srv.pricePerThousand.toFixed(2)}
+                                        </span>
+                                      </div>
+                                      <div className="text-emerald-400 font-bold">
+                                        ₹{getDiscountedRate(srv.pricePerThousand, srv.discountPercent).toFixed(2)}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="text-emerald-400 font-bold">₹{srv.pricePerThousand.toFixed(2)}</div>
+                                  )}
                                   {(srv.profitPercent !== null && srv.profitPercent !== undefined) || (srv.providerRate !== null && srv.providerRate !== undefined) ? (
                                     <div className="text-[10px] text-gray-400 mt-0.5 flex items-center justify-end gap-1.5">
                                       {srv.providerRate !== null && srv.providerRate !== undefined && (
@@ -6253,7 +6420,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                   )}
                                 </td>
                                 <td className="px-6 py-4 text-center">
-                                  <div className="flex justify-center space-x-2">
+                                  <div className="flex justify-center items-center space-x-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setQuickDiscountService(srv);
+                                        setQuickDiscountInput(String(clampDiscountPercent(srv.discountPercent)));
+                                      }}
+                                      title="Set or remove discount for this service"
+                                      className={`px-2 py-1 text-xs rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                                        clampDiscountPercent(srv.discountPercent) > 0
+                                          ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30'
+                                          : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400'
+                                      }`}
+                                    >
+                                      <Percent className="w-3 h-3" />
+                                      <span>
+                                        {clampDiscountPercent(srv.discountPercent) > 0
+                                          ? `${clampDiscountPercent(srv.discountPercent)}%`
+                                          : 'Off'}
+                                      </span>
+                                    </button>
                                     <button
                                       onClick={() => setSelectedServiceForEdit(srv)}
                                       className="px-2 py-1 text-xs bg-blue-500/15 hover:bg-blue-500/25 text-blue-400 rounded-lg font-bold transition-all cursor-pointer"
@@ -6714,6 +6901,72 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   </div>
                 </div>
 
+                {/* User Panel Service Discount */}
+                <div className="border-t border-white/5 pt-4">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-bold text-emerald-400 uppercase tracking-wide flex items-center gap-1.5">
+                      <Percent className="w-3.5 h-3.5" />
+                      <span>User Panel Discount (%)</span>
+                    </label>
+                    {clampDiscountPercent(selectedServiceForEdit.discountPercent) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedServiceForEdit({ ...selectedServiceForEdit, discountPercent: 0 })}
+                        className="text-[10px] text-red-400 hover:underline font-bold cursor-pointer"
+                      >
+                        Remove Discount
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="99"
+                      placeholder="0"
+                      value={selectedServiceForEdit.discountPercent ?? 0}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setSelectedServiceForEdit({
+                          ...selectedServiceForEdit,
+                          discountPercent: raw === '' ? 0 : Math.min(99, Math.max(0, parseFloat(raw) || 0)),
+                        });
+                      }}
+                      className="w-full sm:w-36 px-4 py-2 bg-[#0b101f] border border-emerald-500/30 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-emerald-400"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {[0, 5, 10, 15, 20, 30, 50].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setSelectedServiceForEdit({ ...selectedServiceForEdit, discountPercent: pct })}
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold font-mono transition-all cursor-pointer border ${
+                            clampDiscountPercent(selectedServiceForEdit.discountPercent) === pct
+                              ? 'bg-emerald-600 text-white border-emerald-400'
+                              : 'bg-[#0b101f] text-gray-300 border-white/10 hover:border-emerald-400/50'
+                          }`}
+                        >
+                          {pct === 0 ? 'Off' : `${pct}%`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-mono flex items-center justify-between">
+                    <span className="text-gray-300">User Panel Price / 1K:</span>
+                    {clampDiscountPercent(selectedServiceForEdit.discountPercent) > 0 ? (
+                      <span className="flex items-center gap-2">
+                        <span className="text-gray-400 line-through">₹{Number(selectedServiceForEdit.pricePerThousand || 0).toFixed(2)}</span>
+                        <span className="text-emerald-300 font-bold">
+                          ₹{getDiscountedRate(selectedServiceForEdit.pricePerThousand, selectedServiceForEdit.discountPercent).toFixed(2)} ({formatDiscountLabel(selectedServiceForEdit.discountPercent)})
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-emerald-300 font-bold">₹{Number(selectedServiceForEdit.pricePerThousand || 0).toFixed(2)} (No Discount)</span>
+                    )}
+                  </div>
+                </div>
+
                 <div className="border-t border-white/5 pt-4">
                   <div className="flex items-center justify-between mb-2">
                     <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide">Service Logo / Icon (Optional)</label>
@@ -6781,12 +7034,123 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     providerServiceId: selectedServiceForEdit.providerServiceId,
                     providerRate: selectedServiceForEdit.providerRate ?? null,
                     profitPercent: selectedServiceForEdit.profitPercent ?? null,
+                    discountPercent: clampDiscountPercent(selectedServiceForEdit.discountPercent),
                     icon: selectedServiceForEdit.icon || null,
                   })}
                   className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-xl transition-all"
                 >
                   Save Changes
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Quick Single-Service Discount Modal */}
+        {quickDiscountService && (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md glass-card rounded-2xl border border-emerald-500/30 p-6 space-y-5 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Percent className="w-4 h-4 text-emerald-400" />
+                    <span>Service Discount</span>
+                  </h3>
+                  <p className="text-xs text-gray-400 mt-1 break-words">
+                    #{quickDiscountService.id} &middot; {quickDiscountService.name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuickDiscountService(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wide mb-1.5">
+                    Discount Percentage (0% to 99%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="99"
+                    step="0.5"
+                    autoFocus
+                    value={quickDiscountInput}
+                    onChange={(e) => setQuickDiscountInput(e.target.value)}
+                    className="w-full px-4 py-2.5 bg-[#0b101f] border border-emerald-500/40 rounded-xl text-white font-mono text-base focus:outline-none focus:border-emerald-400"
+                    placeholder="e.g. 20"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[0, 5, 10, 15, 20, 25, 30, 50].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => setQuickDiscountInput(String(pct))}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer border ${
+                        clampDiscountPercent(quickDiscountInput) === pct
+                          ? 'bg-emerald-600 text-white border-emerald-400'
+                          : 'bg-[#0b101f] text-gray-300 border-white/10 hover:border-emerald-400/50'
+                      }`}
+                    >
+                      {pct === 0 ? 'No Discount' : `${pct}% OFF`}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 space-y-1.5 font-mono text-xs">
+                  <div className="flex justify-between text-gray-300">
+                    <span>Original Rate / 1K:</span>
+                    <span>₹{quickDiscountService.pricePerThousand.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-emerald-300 font-bold text-sm pt-1 border-t border-emerald-500/20">
+                    <span>User Panel Rate / 1K:</span>
+                    <span>
+                      ₹{getDiscountedRate(quickDiscountService.pricePerThousand, Number(quickDiscountInput)).toFixed(2)}
+                    </span>
+                  </div>
+                  {clampDiscountPercent(quickDiscountInput) > 0 && (
+                    <div className="text-[10px] text-emerald-200/90 text-right">
+                      Customer saves ₹{(quickDiscountService.pricePerThousand - getDiscountedRate(quickDiscountService.pricePerThousand, Number(quickDiscountInput))).toFixed(2)} per 1K ({formatDiscountLabel(Number(quickDiscountInput))})
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/5">
+                {clampDiscountPercent(quickDiscountService.discountPercent) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleApplyQuickDiscount(quickDiscountService.id, 0)}
+                    className="px-3.5 py-2 rounded-xl bg-red-500/15 hover:bg-red-500/25 text-red-300 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Remove Discount
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuickDiscountService(null)}
+                    className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleApplyQuickDiscount(quickDiscountService.id, quickDiscountInput)}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-lg cursor-pointer"
+                  >
+                    Apply to User Panel
+                  </button>
+                </div>
               </div>
             </div>
           </div>

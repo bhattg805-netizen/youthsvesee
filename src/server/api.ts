@@ -27,6 +27,7 @@ import {
 } from '../db/schema';
 import { getSupabaseServer, syncPaymentToSupabase, syncUserBalanceToSupabase } from './supabase';
 import { verifyPaymentWithOfficialProvider } from './paymentVerification';
+import { clampDiscountPercent, getDiscountedRate } from '../lib/pricing';
 import {
   SUPPORTED_CRYPTO_NETWORKS,
   resolveCryptoProviderCredentials,
@@ -2729,6 +2730,7 @@ router.all('/v1', async (req, res) => {
             name: services.name,
             description: services.description,
             pricePerThousand: services.pricePerThousand,
+            discountPercent: services.discountPercent,
             minAmount: services.minAmount,
             maxAmount: services.maxAmount,
             categoryName: categories.name,
@@ -2738,8 +2740,8 @@ router.all('/v1', async (req, res) => {
           .where(eq(services.status, 'active'));
 
         const responseServices = activeServices.map(srv => {
-          // Adjust rate for user's customRate if applicable
-          const rate = srv.pricePerThousand * apiUser.customRate;
+          // Adjust rate for service discount and user's customRate if applicable
+          const rate = getDiscountedRate(srv.pricePerThousand, srv.discountPercent) * apiUser.customRate;
           return {
             service: srv.id.toString(),
             name: srv.name,
@@ -2789,8 +2791,8 @@ router.all('/v1', async (req, res) => {
           return res.status(400).json({ error: `Quantity must be between ${s.minAmount} and ${s.maxAmount}` });
         }
 
-        // Calculate custom charged price with 4-decimal precision
-        const rate = Number(s.pricePerThousand) * Number(apiUser.customRate || 1.0);
+        // Calculate custom charged price with service discount and 4-decimal precision
+        const rate = getDiscountedRate(Number(s.pricePerThousand), s.discountPercent) * Number(apiUser.customRate || 1.0);
         const finalCharge = Math.max(0, Math.round(((qty / 1000) * rate) * 10000) / 10000);
 
         // Atomic transaction: lock user row, fetch live balance, validate & deduct
@@ -3002,6 +3004,7 @@ async function loadPublicServicesJsonCached(forceRefresh = false): Promise<strin
       name: services.name,
       description: services.description,
       pricePerThousand: services.pricePerThousand,
+      discountPercent: services.discountPercent,
       minAmount: services.minAmount,
       maxAmount: services.maxAmount,
       status: services.status,
@@ -3075,6 +3078,7 @@ async function loadActiveServicesCached(forceRefresh = false) {
       name: services.name,
       description: services.description,
       pricePerThousand: services.pricePerThousand,
+      discountPercent: services.discountPercent,
       minAmount: services.minAmount,
       maxAmount: services.maxAmount,
       status: services.status,
@@ -3491,8 +3495,9 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Your account is suspended. Please contact support.' });
     }
 
-    // 1. Calculate raw payable charge based on service pricePerThousand
-    let rawCharge = (qty / 1000) * Number(s.pricePerThousand);
+    // 1. Calculate raw payable charge based on discounted service pricePerThousand
+    const effectiveServiceRate = getDiscountedRate(Number(s.pricePerThousand), s.discountPercent);
+    let rawCharge = (qty / 1000) * effectiveServiceRate;
 
     // 2. Apply Coupon Discount if valid
     if (couponCode && typeof couponCode === 'string' && couponCode.trim()) {
@@ -3665,7 +3670,8 @@ router.post('/orders/mass', requireAuth, async (req: AuthRequest, res) => {
         continue;
       }
 
-      const charge = (quantity / 1000) * s.pricePerThousand;
+      const effectiveRate = getDiscountedRate(Number(s.pricePerThousand), s.discountPercent);
+      const charge = (quantity / 1000) * effectiveRate;
       totalCharge += charge;
 
       ordersToInsert.push({
@@ -7234,6 +7240,7 @@ router.post('/admin/services', requireAdmin, async (req: AuthRequest, res) => {
       providerServiceId,
       providerRate,
       profitPercent,
+      discountPercent,
       icon,
     } = req.body;
 
@@ -7242,6 +7249,7 @@ router.post('/admin/services', requireAdmin, async (req: AuthRequest, res) => {
     }
 
     const sellingPrice = parseFloat(pricePerThousand);
+    const parsedDiscount = clampDiscountPercent(discountPercent);
     const parsedProvRate =
       providerRate !== undefined && providerRate !== null && providerRate !== '' && Number.isFinite(Number(providerRate))
         ? Number(providerRate)
@@ -7268,6 +7276,7 @@ router.post('/admin/services', requireAdmin, async (req: AuthRequest, res) => {
       providerServiceId: providerServiceId ? String(providerServiceId) : null,
       providerRate: parsedProvRate,
       profitPercent: parsedProfit,
+      discountPercent: parsedDiscount,
       sortOrder: maxSort + 1,
       icon: icon || null,
       status: 'active',
@@ -8258,6 +8267,7 @@ router.get('/admin/services', requireAdmin, async (req: AuthRequest, res) => {
         providerServiceId: services.providerServiceId,
         providerRate: services.providerRate,
         profitPercent: services.profitPercent,
+        discountPercent: services.discountPercent,
         sortOrder: services.sortOrder,
         icon: services.icon,
         categoryName: categories.name,
@@ -8326,6 +8336,7 @@ router.put('/admin/services/:id', requireAdmin, async (req: AuthRequest, res) =>
       providerServiceId,
       providerRate,
       profitPercent,
+      discountPercent,
       status,
       sortOrder,
       icon,
@@ -8363,6 +8374,9 @@ router.put('/admin/services/:id', requireAdmin, async (req: AuthRequest, res) =>
           ? Number(profitPercent)
           : null;
     }
+    if (discountPercent !== undefined) {
+      updateFields.discountPercent = clampDiscountPercent(discountPercent);
+    }
     
     // Support linking to provider
     updateFields.providerId = providerId ? Number(providerId) : null;
@@ -8379,6 +8393,82 @@ router.put('/admin/services/:id', requireAdmin, async (req: AuthRequest, res) =>
   } catch (error) {
     console.error('Failed to update service:', error);
     res.status(500).json({ error: 'Failed to update service.' });
+  }
+});
+
+// Admin: Quick set/remove discount on a single service
+router.patch('/admin/services/:id/discount', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const srvId = parseInt(req.params.id, 10);
+    if (isNaN(srvId) || srvId <= 0) {
+      return res.status(400).json({ error: 'Invalid service ID.' });
+    }
+    const rawPct = req.body?.discountPercent;
+    const parsedNum = Number(rawPct);
+    if (rawPct === undefined || rawPct === null || !Number.isFinite(parsedNum) || parsedNum < 0 || parsedNum > 99) {
+      return res.status(400).json({ error: 'Discount percent must be between 0 and 99.' });
+    }
+    const discountPercent = clampDiscountPercent(parsedNum);
+
+    const existing = await db.select({ id: services.id, name: services.name }).from(services).where(eq(services.id, srvId)).limit(1);
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'Service not found.' });
+    }
+
+    await db
+      .update(services)
+      .set({ discountPercent })
+      .where(eq(services.id, srvId));
+
+    invalidateCatalogCache();
+    await logActivity(
+      req.user?.id || null,
+      'Update Service Discount',
+      `Set ${discountPercent}% discount on service #${srvId} (${existing[0].name})`,
+      req.ip
+    );
+    res.json({ success: true, id: srvId, discountPercent });
+  } catch (error) {
+    console.error('Failed to update service discount:', error);
+    res.status(500).json({ error: 'Failed to update service discount.' });
+  }
+});
+
+// Admin: Bulk set/remove discount on multiple services
+router.post('/admin/services/bulk-discount', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const { serviceIds, discountPercent: rawPct } = req.body || {};
+    if (!Array.isArray(serviceIds) || serviceIds.length === 0) {
+      return res.status(400).json({ error: 'Please select at least one service.' });
+    }
+    const parsedNum = Number(rawPct);
+    if (rawPct === undefined || rawPct === null || !Number.isFinite(parsedNum) || parsedNum < 0 || parsedNum > 99) {
+      return res.status(400).json({ error: 'Discount percent must be between 0 and 99.' });
+    }
+    const discountPercent = clampDiscountPercent(parsedNum);
+    const cleanIds = Array.from(
+      new Set(serviceIds.map((id: any) => parseInt(String(id), 10)).filter((id: number) => !isNaN(id) && id > 0))
+    );
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ error: 'No valid service IDs provided.' });
+    }
+
+    await db
+      .update(services)
+      .set({ discountPercent })
+      .where(inArray(services.id, cleanIds));
+
+    invalidateCatalogCache();
+    await logActivity(
+      req.user?.id || null,
+      'Bulk Service Discount',
+      `Set ${discountPercent}% discount on ${cleanIds.length} services`,
+      req.ip
+    );
+    res.json({ success: true, count: cleanIds.length, discountPercent });
+  } catch (error) {
+    console.error('Failed to apply bulk service discount:', error);
+    res.status(500).json({ error: 'Failed to apply bulk discount.' });
   }
 });
 

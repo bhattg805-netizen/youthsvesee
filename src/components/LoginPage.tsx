@@ -34,6 +34,7 @@ import { LoginStatsSection } from './LoginStatsSection.tsx';
 import { LoginModals } from './LoginModals.tsx';
 import { updateSeoMetadata, updateStructuredData, generateBreadcrumbSchema, generateFaqSchema, PAGE_SEO_REGISTRY } from '../utils/seo.ts';
 import { parseLoginPageConfig } from '../lib/loginPageConfig.ts';
+import { clampDiscountPercent, getDiscountedRate, formatDiscountLabel } from '../lib/pricing.ts';
 
 const LoginPlatformMarquee = lazy(() =>
   import('./LoginPlatformMarquee.tsx').then((m) => ({ default: m.LoginPlatformMarquee }))
@@ -1093,7 +1094,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
                           <div key={srv.id} className="content-auto p-3.5 rounded-2xl border border-[#EAE3D2] bg-white space-y-1.5 shadow-2xs">
                             <div className="flex items-start justify-between gap-2">
                               <span className="text-[11px] font-mono font-bold text-red-600">#{srv.id}</span>
-                              <span className="text-sm font-mono font-bold text-emerald-600 tabular-nums shrink-0">${srv.pricePerThousand.toFixed(2)} / 1K</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {clampDiscountPercent(srv.discountPercent) > 0 && (
+                                  <>
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 text-[9px] font-black">
+                                      {formatDiscountLabel(srv.discountPercent)}
+                                    </span>
+                                    <span className="text-[11px] font-mono text-stone-400 line-through tabular-nums">
+                                      ${srv.pricePerThousand.toFixed(2)}
+                                    </span>
+                                  </>
+                                )}
+                                <span className="text-sm font-mono font-bold text-emerald-600 tabular-nums">
+                                  ${getDiscountedRate(srv.pricePerThousand, srv.discountPercent).toFixed(2)} / 1K
+                                </span>
+                              </div>
                             </div>
                             <div className="text-xs font-semibold text-stone-900 leading-snug break-words">{srv.name}</div>
                             {srv.description && (
@@ -1133,8 +1148,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
                                     <div className="text-[10px] text-stone-500 mt-0.5">{srv.description}</div>
                                   )}
                                 </td>
-                                <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600 tabular-nums">
-                                  ${srv.pricePerThousand.toFixed(2)}
+                                <td className="px-4 py-3 text-right font-mono font-bold text-emerald-600 tabular-nums whitespace-nowrap">
+                                  {clampDiscountPercent(srv.discountPercent) > 0 ? (
+                                    <div className="flex flex-col items-end">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 text-[9px] font-black">
+                                          {formatDiscountLabel(srv.discountPercent)}
+                                        </span>
+                                        <span className="text-[11px] text-stone-400 line-through font-semibold">
+                                          ${srv.pricePerThousand.toFixed(2)}
+                                        </span>
+                                      </div>
+                                      <span>${getDiscountedRate(srv.pricePerThousand, srv.discountPercent).toFixed(2)}</span>
+                                    </div>
+                                  ) : (
+                                    `$${srv.pricePerThousand.toFixed(2)}`
+                                  )}
                                 </td>
                                 <td className="px-4 py-3 text-center text-stone-500 font-mono tabular-nums">
                                   {srv.minAmount} / {srv.maxAmount}

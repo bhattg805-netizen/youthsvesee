@@ -1099,6 +1099,7 @@ export async function ensureSchemaReady(rawQueryFn: (sql: string) => Promise<any
       `ALTER TABLE services ADD COLUMN IF NOT EXISTS icon TEXT`,
       `ALTER TABLE services ADD COLUMN IF NOT EXISTS provider_rate DOUBLE PRECISION`,
       `ALTER TABLE services ADD COLUMN IF NOT EXISTS profit_percent DOUBLE PRECISION`,
+      `ALTER TABLE services ADD COLUMN IF NOT EXISTS discount_percent DOUBLE PRECISION NOT NULL DEFAULT 0`,
       `CREATE TABLE IF NOT EXISTS orders (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, service_id INTEGER REFERENCES services(id) ON DELETE SET NULL, service_name TEXT, link TEXT NOT NULL, quantity INTEGER NOT NULL, charge DOUBLE PRECISION NOT NULL, status TEXT NOT NULL DEFAULT 'pending', start_count INTEGER NOT NULL DEFAULT 0, remains INTEGER NOT NULL DEFAULT 0, provider_order_id TEXT, refill_status TEXT NOT NULL DEFAULT 'none', created_at TIMESTAMP NOT NULL DEFAULT NOW())`,
       `ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_name TEXT`,
       `ALTER TABLE orders ADD COLUMN IF NOT EXISTS refill_status TEXT NOT NULL DEFAULT 'none'`,

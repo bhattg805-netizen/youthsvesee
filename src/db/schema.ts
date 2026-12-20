@@ -57,6 +57,7 @@ export const services = pgTable('services', {
   providerServiceId: text('provider_service_id'),
   providerRate: doublePrecision('provider_rate'),
   profitPercent: doublePrecision('profit_percent'),
+  discountPercent: doublePrecision('discount_percent').default(0).notNull(),
   sortOrder: integer('sort_order').default(0).notNull(),
   icon: text('icon'),
   createdAt: timestamp('created_at').defaultNow().notNull(),

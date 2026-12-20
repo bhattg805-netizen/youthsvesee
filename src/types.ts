@@ -57,6 +57,7 @@ export interface Service {
   providerServiceId: string | null;
   providerRate?: number | null;
   profitPercent?: number | null;
+  discountPercent?: number | null;
   sortOrder?: number;
   icon?: string | null;
 }
