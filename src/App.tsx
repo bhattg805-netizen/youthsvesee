@@ -6,6 +6,7 @@ import { fetchPublicSettings, prefetchUserCatalog } from './lib/api.ts';
 import { updateSeoMetadata, PAGE_SEO_REGISTRY } from './utils/seo.ts';
 
 import { LoginPage } from './components/LoginPage.tsx';
+import { SnowfallOverlay } from './components/SnowfallOverlay.tsx';
 
 // Code-split authenticated dashboards and utility lookup so unauthenticated visitors never download heavy charts or admin tools
 const loadUserDashboardChunk = () => import('./components/UserDashboard.tsx');
@@ -458,6 +459,7 @@ function AppContent() {
 
   return (
     <div className="relative min-h-screen">
+      <SnowfallOverlay />
       {renderActiveView()}
     </div>
   );
