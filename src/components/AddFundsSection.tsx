@@ -1424,17 +1424,6 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                   </p>
                 </div>
 
-                {/* Direct Mobile UPI Link Button */}
-                <div className="w-full max-w-sm pt-1">
-                  <a
-                    href={activeUpiPayload}
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#FF3030] hover:bg-[#E02424] text-white font-bold text-xs flex items-center justify-center space-x-2 shadow-md shadow-red-950/40 transition-all text-center cursor-pointer"
-                  >
-                    <Smartphone className="w-4 h-4 shrink-0" />
-                    <span>Open in UPI App (Pay ₹{lockedAmount?.toFixed(2)})</span>
-                  </a>
-                </div>
-
                 {/* UTR Input Box & Verification - In exact position where UPI ID/VPA card was */}
                 <form onSubmit={handleVerifyPayment} className="w-full max-w-sm space-y-2.5 pt-1">
                   {/* Status Messages inside payment card */}
