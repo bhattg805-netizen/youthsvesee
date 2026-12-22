@@ -107,6 +107,7 @@ export function SnowfallOverlay() {
     let height = window.innerHeight;
     let rafId = 0;
     let tick = 0;
+    let darkCheckFrames = 0;
     let isDark = isDarkSurfaceActive();
     let flakes: Snowflake[] = [];
     let destroyed = false;
@@ -114,8 +115,8 @@ export function SnowfallOverlay() {
     let isMobile = width < 640;
 
     const computeFlakeCount = (w: number) => {
-      if (w < 640) return 16;
-      if (w < 1024) return 40;
+      if (w < 640) return 34;
+      if (w < 1024) return 46;
       return 64;
     };
 
@@ -123,7 +124,9 @@ export function SnowfallOverlay() {
       width = window.innerWidth;
       height = window.innerHeight;
       isMobile = width < 640;
-      const dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = isMobile
+        ? Math.min(window.devicePixelRatio || 1, 1.25)
+        : Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -144,26 +147,25 @@ export function SnowfallOverlay() {
 
     const renderFrame = (timestamp: number) => {
       if (destroyed) return;
-      // Throttle to ~24fps on mobile to save battery & main-thread time
-      const minInterval = isMobile ? 42 : 16;
-      if (timestamp - lastDrawTime < minInterval) {
-        rafId = window.requestAnimationFrame(renderFrame);
-        return;
-      }
+      const rawDt = lastDrawTime ? (timestamp - lastDrawTime) / 16.667 : 1;
+      const dt = Math.min(Math.max(rawDt, 0.25), 2.5);
       lastDrawTime = timestamp;
 
-      tick += 1;
-      if (tick % 60 === 0) {
+      tick += dt;
+      darkCheckFrames += 1;
+      if (darkCheckFrames >= 60) {
+        darkCheckFrames = 0;
         isDark = isDarkSurfaceActive();
       }
 
       ctx.clearRect(0, 0, width, height);
 
+      const mobileSpeedBoost = isMobile ? 1.35 : 1;
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
-        f.y += isMobile ? f.speedY * 1.4 : f.speedY;
-        f.x += f.speedX + Math.sin(tick * f.swayFreq + f.phase) * f.swayAmp;
-        f.rotation += f.rotSpeed;
+        f.y += f.speedY * mobileSpeedBoost * dt;
+        f.x += (f.speedX + Math.sin(tick * f.swayFreq + f.phase) * f.swayAmp) * dt;
+        f.rotation += f.rotSpeed * dt;
 
         if (f.y > height + 16) {
           const nextFlake = createFlake(width, height, false);
@@ -255,6 +257,7 @@ export function SnowfallOverlay() {
       if (document.hidden) {
         stopLoop();
       } else {
+        lastDrawTime = 0;
         isDark = isDarkSurfaceActive();
         startLoop();
       }
@@ -272,7 +275,7 @@ export function SnowfallOverlay() {
     window.addEventListener('resize', resize, { passive: true });
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Defer snowfall start until browser is idle after initial LCP paint
+    // Start snowfall promptly after first paint without blocking initial LCP
     let idleId = 0;
     let startTimer = 0;
     const scheduleStart = () => {
@@ -284,9 +287,9 @@ export function SnowfallOverlay() {
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof w.requestIdleCallback === 'function') {
-      idleId = w.requestIdleCallback(scheduleStart, { timeout: 1800 });
+      idleId = w.requestIdleCallback(scheduleStart, { timeout: 350 });
     } else {
-      startTimer = window.setTimeout(scheduleStart, 1200);
+      startTimer = window.setTimeout(scheduleStart, 180);
     }
 
     return () => {
