@@ -59,7 +59,8 @@ if (typeof window !== 'undefined') {
     const cachedSettingsRaw = localStorage.getItem('youthsmm_public_settings');
     if (cachedSettingsRaw) {
       const parsedSettings = JSON.parse(cachedSettingsRaw);
-      if (parsedSettings?.activeTheme) {
+      const ssrThemeAttr = document.documentElement.getAttribute('data-theme');
+      if (parsedSettings?.activeTheme && !ssrThemeAttr) {
         applyThemeVariables(parsedSettings.activeTheme);
       }
     }

@@ -119,6 +119,28 @@ export function applyThemeVariables(themeId: string) {
   });
   document.documentElement.setAttribute('data-theme', normalizedId);
 
+  if (normalizedId === 'charcoal-orange') {
+    document.documentElement.style.backgroundColor = '#242424';
+    document.documentElement.style.color = '#F1F1F3';
+    if (document.body) {
+      document.body.style.backgroundColor = '#242424';
+      document.body.style.color = '#F1F1F3';
+    }
+  } else {
+    document.documentElement.style.removeProperty('background-color');
+    document.documentElement.style.removeProperty('color');
+    if (document.body) {
+      document.body.style.removeProperty('background-color');
+      document.body.style.removeProperty('color');
+    }
+  }
+
+  try {
+    localStorage.setItem('youthsmm_active_theme', normalizedId);
+  } catch {
+    // ignore storage errors
+  }
+
   const themeColorMeta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
   if (themeColorMeta) {
     themeColorMeta.content = normalizedId === 'charcoal-orange' ? '#242424' : '#FF3030';

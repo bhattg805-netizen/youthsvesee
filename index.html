@@ -19,6 +19,38 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 
+    <!-- Prevent theme flash (FOUC) before first paint -->
+    <style>
+      html[data-theme="charcoal-orange"],
+      html[data-theme="charcoal-orange"] body {
+        background-color: #242424 !important;
+        color: #F1F1F3 !important;
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var d = document.documentElement;
+          var t = d.getAttribute('data-theme');
+          if (!t) {
+            t = localStorage.getItem('youthsmm_active_theme');
+          }
+          if (!t) {
+            var raw = localStorage.getItem('youthsmm_public_settings');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && parsed.activeTheme) t = parsed.activeTheme;
+            }
+          }
+          if (t === 'charcoal-orange') {
+            d.setAttribute('data-theme', 'charcoal-orange');
+            d.style.backgroundColor = '#242424';
+            d.style.color = '#F1F1F3';
+          }
+        } catch (e) {}
+      })();
+    </script>
+
     <!-- Preload optimized header brand logo for fastest LCP -->
     <link rel="preload" as="image" href="/assets/brand-logo.png" fetchpriority="high" />
 

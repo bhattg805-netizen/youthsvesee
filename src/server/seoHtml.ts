@@ -128,6 +128,40 @@ async function getCachedWebsiteUrl(): Promise<string | undefined> {
   return inFlightWebsiteUrlPromise;
 }
 
+let cachedActiveTheme: 'default' | 'charcoal-orange' = 'default';
+let cachedActiveThemeAt = 0;
+let inFlightActiveThemePromise: Promise<'default' | 'charcoal-orange'> | null = null;
+
+export function invalidateSeoThemeCache() {
+  cachedActiveThemeAt = 0;
+  inFlightActiveThemePromise = null;
+}
+
+async function getCachedActiveTheme(): Promise<'default' | 'charcoal-orange'> {
+  const now = Date.now();
+  if (now - cachedActiveThemeAt < 10_000) {
+    return cachedActiveTheme;
+  }
+  if (!inFlightActiveThemePromise) {
+    inFlightActiveThemePromise = db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, 'activeTheme'))
+      .limit(1)
+      .then((rows) => {
+        const val = rows.length > 0 && rows[0].value ? String(rows[0].value).trim() : 'default';
+        cachedActiveTheme = val === 'charcoal-orange' ? 'charcoal-orange' : 'default';
+        cachedActiveThemeAt = Date.now();
+        return cachedActiveTheme;
+      })
+      .catch(() => cachedActiveTheme)
+      .finally(() => {
+        inFlightActiveThemePromise = null;
+      });
+  }
+  return inFlightActiveThemePromise;
+}
+
 let cachedPublishedBlogs: Array<{ slug: string; title: string; excerpt: string }> = [];
 let cachedPublishedBlogsAt = 0;
 
@@ -249,11 +283,41 @@ function buildSsrBodyHtml(
     totalCount: number;
     categoryNames: string[];
     items: SsrServiceItem[];
-  }
+  },
+  activeTheme: 'default' | 'charcoal-orange' = 'default'
 ): string {
   if (seoConfig.noIndex) {
     return '';
   }
+
+  const isDark = activeTheme === 'charcoal-orange';
+  const pal = isDark
+    ? {
+        pageBg: '#242424',
+        cardBg: '#2F2E31',
+        border: '#3A393D',
+        textPrimary: '#F1F1F3',
+        textBody: '#D4D4D8',
+        textMuted: '#B8B8C0',
+        pillBg: '#2F2E31',
+        pillBorder: '#3A393D',
+        accent: '#C84918',
+        accentText: '#E86A34',
+        inputBg: '#222222',
+      }
+    : {
+        pageBg: '#FAF7EE',
+        cardBg: '#FFFDF9',
+        border: '#EAE3D2',
+        textPrimary: '#1c1917',
+        textBody: '#44403c',
+        textMuted: '#57534e',
+        pillBg: '#F5EFE0',
+        pillBorder: '#E0D5BE',
+        accent: '#dc2626',
+        accentText: '#ef1b1b',
+        inputBg: '#fff',
+      };
 
   const navLinks = [
     { href: '/', label: 'Home' },
@@ -268,27 +332,27 @@ function buildSsrBodyHtml(
   ];
 
   const headerHtml = `<header style="max-width:1152px;margin:12px auto 0;padding:0 16px;">
-    <div style="background:#FFFDF9;border:1px solid #EAE3D2;border-radius:20px;padding:10px 20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 1px 2px rgba(0,0,0,0.04);">
+    <div style="background:${pal.cardBg};border:1px solid ${pal.border};border-radius:20px;padding:10px 20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 1px 2px rgba(0,0,0,0.04);">
       <a href="/" aria-label="YouthSMM Homepage" class="animated-logo-banner" style="display:inline-flex;align-items:center;text-decoration:none;"><img class="animated-logo-banner-img" src="/assets/brand-logo.png" alt="YouthSMM — SMM Panel" width="155" height="52" fetchpriority="high" style="height:48px;width:auto;max-width:100%;display:block;object-fit:contain;" /></a>
       <nav aria-label="Primary Navigation" style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;font-weight:600;">
-        ${navLinks.map((l) => `<a href="${l.href}" style="color:#44403c;text-decoration:none;padding:6px 10px;border-radius:10px;border:1px solid #EAE3D2;background:#FFFDF9;">${escapeHtmlText(l.label)}</a>`).join('')}
+        ${navLinks.map((l) => `<a href="${l.href}" style="color:${pal.textBody};text-decoration:none;padding:6px 10px;border-radius:10px;border:1px solid ${pal.border};background:${pal.cardBg};">${escapeHtmlText(l.label)}</a>`).join('')}
       </nav>
     </div>
   </header>`;
 
-  const footerHtml = `<footer style="max-width:1152px;margin:28px auto 0;padding:24px 20px;border-top:1px solid #EAE3D2;color:#57534e;font-size:13px;background:#FFFDF9;">
+  const footerHtml = `<footer style="max-width:1152px;margin:28px auto 0;padding:24px 20px;border-top:1px solid ${pal.border};color:${pal.textMuted};font-size:13px;background:${pal.cardBg};">
     <nav aria-label="Footer Navigation" style="display:flex;flex-wrap:wrap;gap:14px;margin-bottom:12px;">
-      <a href="/services" style="color:#44403c;text-decoration:none;">Services</a>
-      <a href="/blog" style="color:#44403c;text-decoration:none;">Blog</a>
-      <a href="/about" style="color:#44403c;text-decoration:none;">About Us</a>
-      <a href="/child-panels" style="color:#44403c;text-decoration:none;">Child Panels</a>
-      <a href="/contact" style="color:#44403c;text-decoration:none;">Contact Us</a>
-      <a href="/api-docs" style="color:#44403c;text-decoration:none;">API Documentation</a>
-      <a href="/login" style="color:#44403c;text-decoration:none;">Login</a>
-      <a href="/faq" style="color:#44403c;text-decoration:none;">FAQ</a>
-      <a href="/affiliates" style="color:#44403c;text-decoration:none;">Affiliates</a>
-      <a href="/terms" style="color:#44403c;text-decoration:none;">Terms of Service</a>
-      <a href="/privacy" style="color:#44403c;text-decoration:none;">Privacy Policy</a>
+      <a href="/services" style="color:${pal.textBody};text-decoration:none;">Services</a>
+      <a href="/blog" style="color:${pal.textBody};text-decoration:none;">Blog</a>
+      <a href="/about" style="color:${pal.textBody};text-decoration:none;">About Us</a>
+      <a href="/child-panels" style="color:${pal.textBody};text-decoration:none;">Child Panels</a>
+      <a href="/contact" style="color:${pal.textBody};text-decoration:none;">Contact Us</a>
+      <a href="/api-docs" style="color:${pal.textBody};text-decoration:none;">API Documentation</a>
+      <a href="/login" style="color:${pal.textBody};text-decoration:none;">Login</a>
+      <a href="/faq" style="color:${pal.textBody};text-decoration:none;">FAQ</a>
+      <a href="/affiliates" style="color:${pal.textBody};text-decoration:none;">Affiliates</a>
+      <a href="/terms" style="color:${pal.textBody};text-decoration:none;">Terms of Service</a>
+      <a href="/privacy" style="color:${pal.textBody};text-decoration:none;">Privacy Policy</a>
     </nav>
     <p>&copy; 2026 YouthSMM. All rights reserved.</p>
   </footer>`;
@@ -296,8 +360,8 @@ function buildSsrBodyHtml(
   const ssrHeroStyles = `<style>
     .ssr-hero-grid{display:grid;grid-template-columns:1fr;gap:28px;align-items:center}
     @media(min-width:768px){.ssr-hero-grid{grid-template-columns:7fr 5fr;gap:40px}}
-    .ssr-hero-h1{font-size:clamp(1.65rem,4vw,3rem);font-weight:700;line-height:1.14;letter-spacing:-0.025em;color:#1c1917;margin:16px 0}
-    .ssr-card{background:#FFFDF9;border:1px solid #EAE3D2;border-radius:24px;padding:24px;box-shadow:0 16px 32px -12px rgba(120,113,108,0.18)}
+    .ssr-hero-h1{font-size:clamp(1.65rem,4vw,3rem);font-weight:700;line-height:1.14;letter-spacing:-0.025em;color:${pal.textPrimary};margin:16px 0}
+    .ssr-card{background:${pal.cardBg};border:1px solid ${pal.border};border-radius:24px;padding:24px;box-shadow:0 16px 32px -12px rgba(0,0,0,${isDark ? '0.35' : '0.18'})}
   </style>`;
 
   let mainContent = '';
@@ -411,22 +475,22 @@ function buildSsrBodyHtml(
   } else if (normalizedPath === '/login') {
     mainContent = `<div class="ssr-hero-grid">
       <div>
-        <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:#F5EFE0;border:1px solid #E0D5BE;color:#dc2626;font-size:11px;font-weight:800;letter-spacing:0.06em;">RESELLER PORTAL ACCESS</div>
-        <h2 class="ssr-hero-h1">Welcome Back to <span style="color:#ef1b1b;">YouthSMM Portal</span></h2>
-        <p style="color:#57534e;font-size:15px;line-height:1.6;margin:0 0 18px;">${escapeHtmlText(seoConfig.description)}</p>
-        <ul style="padding-left:18px;color:#44403c;font-size:13px;line-height:1.7;">
+        <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:${pal.pillBg};border:1px solid ${pal.pillBorder};color:${pal.accentText};font-size:11px;font-weight:800;letter-spacing:0.06em;">RESELLER PORTAL ACCESS</div>
+        <h2 class="ssr-hero-h1">Welcome Back to <span style="color:${pal.accentText};">YouthSMM Portal</span></h2>
+        <p style="color:${pal.textMuted};font-size:15px;line-height:1.6;margin:0 0 18px;">${escapeHtmlText(seoConfig.description)}</p>
+        <ul style="padding-left:18px;color:${pal.textBody};font-size:13px;line-height:1.7;">
           <li>Real-time order tracking &amp; automated refills across 2,400+ services</li>
           <li>Instant auto UPI QR, PhonePe, Google Pay &amp; USDT wallet top-up</li>
-          <li>Turnkey white-label <a href="/child-panels">Reseller Child Panels</a> &amp; <a href="/api-docs">REST API v2</a></li>
+          <li>Turnkey white-label <a href="/child-panels" style="color:${pal.accentText};">Reseller Child Panels</a> &amp; <a href="/api-docs" style="color:${pal.accentText};">REST API v2</a></li>
         </ul>
       </div>
       <div class="ssr-card">
-        <h1 style="font-size:22px;font-weight:700;margin:0 0 6px;color:#1c1917;">Sign In to Your Account</h1>
-        <p style="margin:0 0 16px;color:#78716c;font-size:13px;">Sign in to manage your orders</p>
+        <h1 style="font-size:22px;font-weight:700;margin:0 0 6px;color:${pal.textPrimary};">Sign In to Your Account</h1>
+        <p style="margin:0 0 16px;color:${pal.textMuted};font-size:13px;">Sign in to manage your orders</p>
         <div style="display:flex;flex-direction:column;gap:10px;">
-          <div style="padding:11px 14px;border:1px solid #EAE3D2;border-radius:12px;background:#fff;color:#a8a29e;font-size:13px;">Username or Email</div>
-          <div style="padding:11px 14px;border:1px solid #EAE3D2;border-radius:12px;background:#fff;color:#a8a29e;font-size:13px;">Password</div>
-          <div style="padding:12px 16px;border-radius:14px;background:#dc2626;color:#fff;font-weight:700;font-size:14px;text-align:center;">Sign in</div>
+          <div style="padding:11px 14px;border:1px solid ${pal.border};border-radius:12px;background:${pal.inputBg};color:${isDark ? '#8E8E98' : '#a8a29e'};font-size:13px;">Username or Email</div>
+          <div style="padding:11px 14px;border:1px solid ${pal.border};border-radius:12px;background:${pal.inputBg};color:${isDark ? '#8E8E98' : '#a8a29e'};font-size:13px;">Password</div>
+          <div style="padding:12px 16px;border-radius:14px;background:${pal.accent};color:#fff;font-weight:700;font-size:14px;text-align:center;">Sign in</div>
         </div>
       </div>
     </div>`;
@@ -473,31 +537,31 @@ function buildSsrBodyHtml(
   } else {
     mainContent = `<div class="ssr-hero-grid">
       <div>
-        <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:#F5EFE0;border:1px solid #E0D5BE;color:#dc2626;font-size:11px;font-weight:800;letter-spacing:0.06em;">MAIN SMM PROVIDER</div>
-        <h1 class="ssr-hero-h1">Grow Smarter With YouthSMM<br/><span style="color:#ef1b1b;">Powerful Social Media Solutions</span></h1>
-        <p style="color:#57534e;font-size:15px;line-height:1.6;max-width:560px;margin:0 0 22px;">${escapeHtmlText(seoConfig.description)}</p>
+        <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:${pal.pillBg};border:1px solid ${pal.pillBorder};color:${pal.accentText};font-size:11px;font-weight:800;letter-spacing:0.06em;">MAIN SMM PROVIDER</div>
+        <h1 class="ssr-hero-h1">Grow Smarter With YouthSMM<br/><span style="color:${pal.accentText};">Powerful Social Media Solutions</span></h1>
+        <p style="color:${pal.textMuted};font-size:15px;line-height:1.6;max-width:560px;margin:0 0 22px;">${escapeHtmlText(seoConfig.description)}</p>
         <div style="display:flex;flex-wrap:wrap;gap:12px;">
-          <a href="/register" style="padding:13px 24px;border-radius:16px;background:#dc2626;color:#fff;font-weight:700;font-size:14px;text-decoration:none;">Create Account</a>
-          <a href="/services" style="padding:13px 24px;border-radius:16px;background:#FFFDF9;border:1px solid #EAE3D2;color:#1c1917;font-weight:700;font-size:14px;text-decoration:none;">Browse all services &rarr;</a>
+          <a href="/register" style="padding:13px 24px;border-radius:16px;background:${pal.accent};color:#fff;font-weight:700;font-size:14px;text-decoration:none;">Create Account</a>
+          <a href="/services" style="padding:13px 24px;border-radius:16px;background:${pal.cardBg};border:1px solid ${pal.border};color:${pal.textPrimary};font-weight:700;font-size:14px;text-decoration:none;">Browse all services &rarr;</a>
         </div>
       </div>
       <div class="ssr-card">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#F5F0E4;border:1px solid #EAE3D2;padding:6px;border-radius:16px;margin-bottom:20px;font-size:13px;font-weight:700;text-align:center;">
-          <span style="background:#dc2626;color:#fff;padding:10px;border-radius:12px;">Sign in</span>
-          <span style="color:#57534e;padding:10px;">Register</span>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:${isDark ? '#222222' : '#F5F0E4'};border:1px solid ${pal.border};padding:6px;border-radius:16px;margin-bottom:20px;font-size:13px;font-weight:700;text-align:center;">
+          <span style="background:${pal.accent};color:#fff;padding:10px;border-radius:12px;">Sign in</span>
+          <span style="color:${pal.textMuted};padding:10px;">Register</span>
         </div>
-        <h2 style="font-size:21px;font-weight:700;margin:0 0 4px;color:#1c1917;">Welcome back</h2>
-        <p style="margin:0 0 16px;color:#78716c;font-size:13px;">Sign in to manage your orders</p>
+        <h2 style="font-size:21px;font-weight:700;margin:0 0 4px;color:${pal.textPrimary};">Welcome back</h2>
+        <p style="margin:0 0 16px;color:${pal.textMuted};font-size:13px;">Sign in to manage your orders</p>
         <div style="display:flex;flex-direction:column;gap:10px;">
-          <div style="padding:11px 14px;border:1px solid #EAE3D2;border-radius:12px;background:#fff;color:#a8a29e;font-size:13px;">Your username</div>
-          <div style="padding:11px 14px;border:1px solid #EAE3D2;border-radius:12px;background:#fff;color:#a8a29e;font-size:13px;">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div>
-          <div style="padding:12px 16px;border-radius:14px;background:#dc2626;color:#fff;font-weight:700;font-size:14px;text-align:center;">Sign in</div>
+          <div style="padding:11px 14px;border:1px solid ${pal.border};border-radius:12px;background:${pal.inputBg};color:${isDark ? '#8E8E98' : '#a8a29e'};font-size:13px;">Your username</div>
+          <div style="padding:11px 14px;border:1px solid ${pal.border};border-radius:12px;background:${pal.inputBg};color:${isDark ? '#8E8E98' : '#a8a29e'};font-size:13px;">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</div>
+          <div style="padding:12px 16px;border-radius:14px;background:${pal.accent};color:#fff;font-weight:700;font-size:14px;text-align:center;">Sign in</div>
         </div>
       </div>
     </div>`;
   }
 
-  return `${ssrHeroStyles}<div style="min-height:100vh;background:#FAF7EE;color:#1c1917;font-family:Inter,system-ui,-apple-system,sans-serif;">
+  return `${ssrHeroStyles}<div style="min-height:100vh;background:${pal.pageBg};color:${pal.textPrimary};font-family:Inter,system-ui,-apple-system,sans-serif;">
     ${headerHtml}
     <main style="max-width:1152px;margin:0 auto;padding:28px 20px;">${mainContent}</main>
     ${footerHtml}
@@ -512,7 +576,10 @@ export async function renderSeoHtml(req: Request, templateHtml: string): Promise
   const rawPath = (req.originalUrl || req.url || req.path || '/').split('?')[0];
   const normalizedPath = rawPath === '/' ? '/' : rawPath.toLowerCase().replace(/\/+$/, '');
 
-  const customDomain = await getCachedWebsiteUrl();
+  const [customDomain, activeTheme] = await Promise.all([
+    getCachedWebsiteUrl(),
+    getCachedActiveTheme(),
+  ]);
 
   // In production or custom domain use resolved canonical URL; default cleanly to CANONICAL_SITE_URL
   const detectedBase = getCanonicalBaseUrl(req, customDomain);
@@ -743,13 +810,27 @@ export async function renderSeoHtml(req: Request, templateHtml: string): Promise
     html = html.replace('</head>', `  ${ldJsonBlock}\n  </head>`);
   }
 
+  // Stamp authoritative server theme onto <html> and <body> before first byte paints (zero cream/white flash)
+  html = html.replace(/<html(\s[^>]*)?>/i, (_m, attrs = '') => {
+    const cleaned = String(attrs).replace(/\sdata-theme=["'][^"']*["']/gi, '');
+    return `<html${cleaned} data-theme="${activeTheme}">`;
+  });
+  if (activeTheme === 'charcoal-orange') {
+    html = replaceMetaByName(html, 'theme-color', '#242424');
+    html = html.replace(
+      /<body(\s[^>]*)?>/i,
+      `<body class="bg-[#242424] text-[#F1F1F3] antialiased selection:bg-[#C84918] selection:text-white" style="background-color:#242424;color:#F1F1F3;">`
+    );
+  }
+
   // Inject route-specific semantic SSR body content inside <div id="root"> so crawlers see unique H1, content & links immediately
   const ssrBodyHtml = buildSsrBodyHtml(
     normalizedPath,
     seoConfig,
     matchedArticle,
     blogListingItems,
-    servicesSummary
+    servicesSummary,
+    activeTheme
   );
   if (ssrBodyHtml && /<div\s+id=["']root["']\s*>\s*<\/div>/i.test(html)) {
     html = html.replace(/<div\s+id=["']root["']\s*>\s*<\/div>/i, `<div id="root">${ssrBodyHtml}</div>`);

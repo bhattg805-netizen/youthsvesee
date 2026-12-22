@@ -26,6 +26,7 @@ import {
   appointments,
 } from '../db/schema';
 import { getSupabaseServer, syncPaymentToSupabase, syncUserBalanceToSupabase } from './supabase';
+import { invalidateSeoThemeCache } from './seoHtml';
 import { verifyPaymentWithOfficialProvider } from './paymentVerification';
 import { clampDiscountPercent, getDiscountedRate } from '../lib/pricing';
 import {
@@ -8793,6 +8794,7 @@ router.post('/admin/settings', requireAdmin, async (req: AuthRequest, res) => {
       cachedSettingsMap = null;
       cachedSettingsTimestamp = 0;
       cachedPublicSettingsJson = null;
+      invalidateSeoThemeCache();
       logActivity(req.user?.id || null, 'Update Settings', `Updated settings keys: ${Object.keys(payload).join(', ')}`, req.ip).catch(() => {});
       const newMap = await getSettingsMap(true);
       return res.json({ success: true, settings: newMap });
