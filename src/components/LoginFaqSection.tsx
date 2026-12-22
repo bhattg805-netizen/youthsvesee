@@ -26,7 +26,7 @@ export const LoginFaqSection: React.FC<LoginFaqSectionProps> = ({
     <section
       id="faq-section"
       aria-labelledby="faq-section-heading"
-      className="w-full py-16 sm:py-20 px-4 sm:px-6 border-t border-[#EAE3D2] relative z-10 box-border"
+      className="w-full py-10 sm:py-20 px-4 sm:px-6 border-t border-[#EAE3D2] relative z-10 box-border"
     >
       <div className="w-full max-w-3xl mx-auto relative z-10 box-border">
         {/* Section Heading */}
@@ -54,7 +54,7 @@ export const LoginFaqSection: React.FC<LoginFaqSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => toggleFaq(index)}
-                  className="w-full flex items-center justify-between text-left group cursor-pointer py-1"
+                  className="w-full flex items-center justify-between text-left group cursor-pointer py-1 min-h-[48px]"
                   aria-expanded={isOpen}
                 >
                   <span

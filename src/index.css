@@ -1201,6 +1201,12 @@ html[data-theme="charcoal-orange"] :is(
   transition: filter 0.25s ease;
 }
 
+@media (max-width: 640px) {
+  .animated-logo-banner-img {
+    filter: hue-rotate(-14deg) saturate(1.12);
+  }
+}
+
 .user-panel-dark .animated-logo-banner {
   background: transparent;
   border-color: transparent;
@@ -1678,5 +1684,57 @@ html[data-theme="charcoal-orange"] .text-\[\#00b67a\] {
   border-color: rgba(200, 73, 24, 0.35) !important;
 }
 
+/* Header Christmas Fairy Lights (GPU-composited opacity twinkle, zero layout cost) */
+.xmas-lights-wire {
+  opacity: 0.9;
+}
 
+.xmas-bulb {
+  will-change: opacity, transform;
+  transform-origin: top center;
+}
 
+@keyframes xmas-twinkle-a {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.52; transform: scale(0.94); }
+}
+
+@keyframes xmas-twinkle-b {
+  0%, 100% { opacity: 0.56; transform: scale(0.95); }
+  45% { opacity: 1; transform: scale(1.04); }
+  75% { opacity: 0.72; transform: scale(0.98); }
+}
+
+@keyframes xmas-twinkle-c {
+  0%, 100% { opacity: 0.92; transform: scale(1.02); }
+  35% { opacity: 0.48; transform: scale(0.93); }
+  70% { opacity: 1; transform: scale(1); }
+}
+
+.xmas-bulb-twinkle-a {
+  animation: xmas-twinkle-a 2.2s ease-in-out infinite;
+}
+
+.xmas-bulb-twinkle-b {
+  animation: xmas-twinkle-b 2.7s ease-in-out infinite;
+}
+
+.xmas-bulb-twinkle-c {
+  animation: xmas-twinkle-c 3.1s ease-in-out infinite;
+}
+
+@media (max-width: 640px) {
+  .xmas-bulb {
+    will-change: opacity;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-bulb-twinkle-a,
+  .xmas-bulb-twinkle-b,
+  .xmas-bulb-twinkle-c {
+    animation: none !important;
+    opacity: 0.95 !important;
+    transform: none !important;
+  }
+}

@@ -50,14 +50,17 @@ export const LoginStatsSection: React.FC<LoginStatsSectionProps> = ({ stats, lab
       <h2 id="stats-heading" className="sr-only">YouthSMM Platform Statistics</h2>
       {/* Container Card with soft shadow and sleek borders */}
       <div className="bg-[#FFFDF9] sm:bg-[#FFFDF9]/95 sm:backdrop-blur-sm border border-[#EAE3D2] rounded-2xl sm:rounded-3xl shadow-[0_10px_35px_-8px_rgba(160,140,110,0.1)] overflow-hidden transition-shadow duration-300 hover:shadow-[0_16px_40px_-8px_rgba(160,140,110,0.15)]">
-        {/* Responsive Grid: 2x2 on Mobile, 4x1 on Desktop with thin divider lines */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-[#EAE3D2] sm:divide-x sm:divide-[#EAE3D2]">
+        {/* Responsive Grid: 2x2 on Mobile/Tablet, 4x1 on Desktop with thin divider lines */}
+        <div className="grid grid-cols-2 lg:grid-cols-4">
           {statItems.map((item, index) => (
             <div
               key={item.id}
               className={`flex flex-col items-center justify-center p-5 sm:p-7 md:p-8 text-center transition-colors duration-200 hover:bg-[#FAF7EE]/50 ${
-                /* Add right border on mobile for item 0 and 2 to create a clean 2x2 grid */
-                index % 2 === 0 ? 'border-r border-[#EAE3D2] lg:border-r-0' : ''
+                index % 2 === 0 ? 'border-r border-[#EAE3D2]' : ''
+              } ${
+                index < 2 ? 'border-b border-[#EAE3D2] lg:border-b-0' : ''
+              } ${
+                index === 1 ? 'lg:border-r lg:border-[#EAE3D2]' : ''
               }`}
             >
               {/* Large Bold Number */}

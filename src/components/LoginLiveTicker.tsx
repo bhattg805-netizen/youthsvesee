@@ -181,7 +181,7 @@ export const LoginLiveTicker: React.FC<LoginLiveTickerProps> = ({
   return (
     <div ref={tickerRef} className="w-full bg-[#FFFDF9] sm:bg-[#FFFDF9]/95 sm:backdrop-blur-md rounded-2xl border border-[#EAE3D2] shadow-sm hover:shadow-md transition-shadow p-3.5 sm:p-4 text-left box-border">
       {/* Top Header of Ticker */}
-      <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-[#EAE3D2]">
+      <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 mb-2.5 border-b border-[#EAE3D2]">
         <div className="flex items-center space-x-2">
           <div className="relative flex h-2 w-2">
             <span className="hidden sm:inline-flex animate-ping absolute h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -199,7 +199,7 @@ export const LoginLiveTicker: React.FC<LoginLiveTickerProps> = ({
       </div>
 
       {/* Animated Order Item (initial item renders at full opacity immediately; subsequent rotations animate) */}
-      <div className="h-14 sm:h-12 relative overflow-hidden flex items-center">
+      <div className="min-h-[60px] sm:min-h-[52px] relative flex items-center">
         <div
           key={activeOrder.id}
           className={`w-full flex items-center justify-between gap-2 ${currentIndex > 0 ? 'animate-ui-fade-up' : ''}`}

@@ -9,7 +9,7 @@ interface AnimatedLogoProps {
   badgeText?: string;
 }
 
-const DEFAULT_BRAND_BANNER_LOGO = '/assets/aistudio/image_438537c2.png';
+const DEFAULT_BRAND_BANNER_LOGO = '/assets/brand-logo.png';
 
 export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
   className = '',
@@ -69,11 +69,11 @@ export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
   };
 
   const bannerDims = {
-    xs: { w: 96, h: 32 },
-    sm: { w: 120, h: 40 },
-    md: { w: 132, h: 44 },
-    lg: { w: 168, h: 56 },
-    xl: { w: 192, h: 64 },
+    xs: { w: 95, h: 32 },
+    sm: { w: 119, h: 40 },
+    md: { w: 131, h: 44 },
+    lg: { w: 167, h: 56 },
+    xl: { w: 190, h: 64 },
   };
 
   const resolvedSrc = logoImg || DEFAULT_BRAND_BANNER_LOGO;
@@ -99,7 +99,7 @@ export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
           width={dims.w}
           height={dims.h}
           fetchPriority="high"
-          decoding="async"
+          decoding="sync"
           referrerPolicy="no-referrer"
           className={`h-full w-auto max-w-full object-contain block ${
             isDefaultBanner ? 'animated-logo-banner-img' : ''

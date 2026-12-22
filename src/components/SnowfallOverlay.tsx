@@ -110,17 +110,20 @@ export function SnowfallOverlay() {
     let isDark = isDarkSurfaceActive();
     let flakes: Snowflake[] = [];
     let destroyed = false;
+    let lastDrawTime = 0;
+    let isMobile = width < 640;
 
     const computeFlakeCount = (w: number) => {
-      if (w < 640) return 42;
-      if (w < 1024) return 68;
-      return 92;
+      if (w < 640) return 16;
+      if (w < 1024) return 40;
+      return 64;
     };
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      isMobile = width < 640;
+      const dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -130,17 +133,27 @@ export function SnowfallOverlay() {
       const targetCount = computeFlakeCount(width);
       if (flakes.length < targetCount) {
         while (flakes.length < targetCount) {
-          flakes.push(createFlake(width, height, true));
+          const flake = createFlake(width, height, true);
+          if (isMobile) flake.isCrystal = false;
+          flakes.push(flake);
         }
       } else if (flakes.length > targetCount) {
         flakes = flakes.slice(0, targetCount);
       }
     };
 
-    const renderFrame = () => {
+    const renderFrame = (timestamp: number) => {
       if (destroyed) return;
+      // Throttle to ~24fps on mobile to save battery & main-thread time
+      const minInterval = isMobile ? 42 : 16;
+      if (timestamp - lastDrawTime < minInterval) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastDrawTime = timestamp;
+
       tick += 1;
-      if (tick % 45 === 0) {
+      if (tick % 60 === 0) {
         isDark = isDarkSurfaceActive();
       }
 
@@ -148,18 +161,20 @@ export function SnowfallOverlay() {
 
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
-        f.y += f.speedY;
+        f.y += isMobile ? f.speedY * 1.4 : f.speedY;
         f.x += f.speedX + Math.sin(tick * f.swayFreq + f.phase) * f.swayAmp;
         f.rotation += f.rotSpeed;
 
         if (f.y > height + 16) {
-          flakes[i] = createFlake(width, height, false);
+          const nextFlake = createFlake(width, height, false);
+          if (isMobile) nextFlake.isCrystal = false;
+          flakes[i] = nextFlake;
           continue;
         }
         if (f.x < -16) f.x = width + 14;
         if (f.x > width + 16) f.x = -14;
 
-        if (f.isCrystal) {
+        if (!isMobile && f.isCrystal) {
           if (isDark) {
             drawCrystal(
               ctx,
@@ -171,7 +186,6 @@ export function SnowfallOverlay() {
               1.1
             );
           } else {
-            // Soft cool tint + white highlight so crystals stay crisp on warm cream backgrounds
             drawCrystal(
               ctx,
               f.x,
@@ -192,22 +206,28 @@ export function SnowfallOverlay() {
             );
           }
         } else if (isDark) {
-          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.45);
-          grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
-          grad.addColorStop(0.55, `rgba(226, 240, 255, ${f.alpha * 0.55})`);
-          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r * 1.45, 0, Math.PI * 2);
-          ctx.fill();
+          if (isMobile) {
+            ctx.fillStyle = `rgba(240, 248, 255, ${f.alpha * 0.75})`;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.45);
+            grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
+            grad.addColorStop(0.55, `rgba(226, 240, 255, ${f.alpha * 0.55})`);
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * 1.45, 0, Math.PI * 2);
+            ctx.fill();
+          }
         } else {
-          // Subtle cool shadow ring + bright snow core for visibility on cream/light surfaces
-          ctx.fillStyle = `rgba(130, 158, 186, ${f.alpha * 0.38})`;
+          ctx.fillStyle = `rgba(130, 158, 186, ${f.alpha * 0.34})`;
           ctx.beginPath();
-          ctx.arc(f.x, f.y + 0.4, f.r + 0.55, 0, Math.PI * 2);
+          ctx.arc(f.x, f.y + 0.4, f.r + 0.45, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.2)})`;
+          ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.18)})`;
           ctx.beginPath();
           ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
           ctx.fill();
@@ -252,15 +272,29 @@ export function SnowfallOverlay() {
     window.addEventListener('resize', resize, { passive: true });
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Defer start slightly so snowfall never competes with initial LCP paint
-    const startTimer = window.setTimeout(() => {
+    // Defer snowfall start until browser is idle after initial LCP paint
+    let idleId = 0;
+    let startTimer = 0;
+    const scheduleStart = () => {
       isDark = isDarkSurfaceActive();
       startLoop();
-    }, 180);
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      idleId = w.requestIdleCallback(scheduleStart, { timeout: 1800 });
+    } else {
+      startTimer = window.setTimeout(scheduleStart, 1200);
+    }
 
     return () => {
       destroyed = true;
-      window.clearTimeout(startTimer);
+      if (idleId && typeof w.cancelIdleCallback === 'function') {
+        w.cancelIdleCallback(idleId);
+      }
+      if (startTimer) window.clearTimeout(startTimer);
       stopLoop();
       observer.disconnect();
       window.removeEventListener('resize', resize);

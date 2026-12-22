@@ -62,7 +62,7 @@ export const LoginFooter: React.FC<LoginFooterProps> = ({
   const showBottomLinks = footerConfig?.showBottomLinks !== false;
 
   return (
-    <footer className="w-full bg-[#FFFDF9]/95 text-stone-600 py-12 sm:py-16 px-4 sm:px-6 md:px-8 border-t border-[#EAE3D2] relative z-10 box-border">
+    <footer className="content-auto w-full bg-[#FFFDF9]/95 text-stone-600 py-12 sm:py-16 px-4 sm:px-6 md:px-8 border-t border-[#EAE3D2] relative z-10 box-border">
       <div className="w-full max-w-6xl mx-auto box-border">
         {/* Main 4-Column Grid on Desktop, stacked on Mobile */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-8 sm:gap-10 pb-12 border-b border-[#EAE3D2]">
@@ -94,7 +94,7 @@ export const LoginFooter: React.FC<LoginFooterProps> = ({
                 href={telegramUrl || 'https://t.me/securesmmtursted'}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#FFFDF9] hover:bg-sky-50 hover:text-sky-600 border border-[#EAE3D2] shadow-xs flex items-center space-x-1.5 text-stone-700 transition-all text-xs font-semibold"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#FFFDF9] hover:bg-sky-50 hover:text-sky-600 border border-[#EAE3D2] shadow-xs flex items-center space-x-1.5 text-stone-700 transition-all text-xs font-semibold"
                 title="Telegram Support"
               >
                 <Send className="w-3.5 h-3.5 text-sky-500" />
@@ -104,7 +104,7 @@ export const LoginFooter: React.FC<LoginFooterProps> = ({
               <a
                 href="/contact"
                 onClick={(e) => { e.preventDefault(); onOpenContact(); }}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#FFFDF9] hover:bg-red-50 hover:text-red-600 border border-[#EAE3D2] shadow-xs flex items-center text-stone-700 transition-all text-xs font-semibold cursor-pointer"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#FFFDF9] hover:bg-red-50 hover:text-red-600 border border-[#EAE3D2] shadow-xs flex items-center text-stone-700 transition-all text-xs font-semibold cursor-pointer"
               >
                 {supportBtnLabel}
               </a>
@@ -303,7 +303,7 @@ export const LoginFooter: React.FC<LoginFooterProps> = ({
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-xs text-stone-500 gap-4">
           <p>{copyrightText}</p>
           {showBottomLinks && (
-          <div className="flex items-center space-x-4 flex-wrap justify-center gap-y-2">
+          <div className="flex items-center flex-wrap justify-center gap-x-3 gap-y-2">
             <a
               href="/services"
               onClick={(e) => { e.preventDefault(); onOpenCategory('All'); }}
