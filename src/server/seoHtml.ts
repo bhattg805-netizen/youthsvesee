@@ -333,7 +333,7 @@ function buildSsrBodyHtml(
 
   const headerHtml = `<header style="max-width:1152px;margin:12px auto 0;padding:0 16px;">
     <div style="background:${pal.cardBg};border:1px solid ${pal.border};border-radius:20px;padding:10px 20px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;box-shadow:0 1px 2px rgba(0,0,0,0.04);">
-      <a href="/" aria-label="YouthSMM Homepage" class="animated-logo-banner" style="display:inline-flex;align-items:center;text-decoration:none;"><img class="animated-logo-banner-img" src="/assets/brand-logo.png" alt="YouthSMM — SMM Panel" width="155" height="52" fetchpriority="high" style="height:48px;width:auto;max-width:100%;display:block;object-fit:contain;" /></a>
+      <a href="/" aria-label="YouthSMM Homepage" class="animated-logo-banner" style="display:inline-flex;align-items:center;text-decoration:none;"><img class="animated-logo-banner-img" src="/assets/brand-logo-christmas.png" alt="YouthSMM — SMM Panel" width="155" height="52" fetchpriority="high" style="height:48px;width:auto;max-width:100%;display:block;object-fit:contain;" /></a>
       <nav aria-label="Primary Navigation" style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;font-weight:600;">
         ${navLinks.map((l) => `<a href="${l.href}" style="color:${pal.textBody};text-decoration:none;padding:6px 10px;border-radius:10px;border:1px solid ${pal.border};background:${pal.cardBg};">${escapeHtmlText(l.label)}</a>`).join('')}
       </nav>

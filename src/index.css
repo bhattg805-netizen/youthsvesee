@@ -1197,13 +1197,13 @@ html[data-theme="charcoal-orange"] :is(
 }
 
 .animated-logo-banner-img {
-  filter: hue-rotate(-14deg) saturate(1.12) drop-shadow(0 2px 5px rgba(28, 25, 23, 0.16));
+  filter: saturate(1.04) drop-shadow(0 2px 5px rgba(28, 25, 23, 0.14));
   transition: filter 0.25s ease;
 }
 
 @media (max-width: 640px) {
   .animated-logo-banner-img {
-    filter: hue-rotate(-14deg) saturate(1.12);
+    filter: none;
   }
 }
 

@@ -9,7 +9,7 @@ interface AnimatedLogoProps {
   badgeText?: string;
 }
 
-const DEFAULT_BRAND_BANNER_LOGO = '/assets/brand-logo.png';
+const DEFAULT_BRAND_BANNER_LOGO = '/assets/brand-logo-christmas.png';
 
 export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
   className = '',
