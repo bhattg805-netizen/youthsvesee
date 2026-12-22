@@ -161,22 +161,80 @@ export function SnowfallOverlay() {
       ctx.clearRect(0, 0, width, height);
 
       const mobileSpeedBoost = isMobile ? 1.35 : 1;
+      // Fast batched draw path on mobile (minimizes canvas state changes and draw calls)
+      if (isMobile) {
+        const farFlakes: Snowflake[] = [];
+        const nearFlakes: Snowflake[] = [];
+        for (let i = 0; i < flakes.length; i++) {
+          const f = flakes[i];
+          f.y += f.speedY * mobileSpeedBoost * dt;
+          f.x += (f.speedX + Math.sin(tick * f.swayFreq + f.phase) * f.swayAmp) * dt;
+
+          if (f.y > height + 16) {
+            const nextFlake = createFlake(width, height, false);
+            nextFlake.isCrystal = false;
+            flakes[i] = nextFlake;
+            continue;
+          }
+          if (f.x < -16) f.x = width + 14;
+          if (f.x > width + 16) f.x = -14;
+
+          if (f.alpha < 0.66) farFlakes.push(f);
+          else nearFlakes.push(f);
+        }
+
+        if (!isDark) {
+          ctx.fillStyle = 'rgba(130, 158, 186, 0.24)';
+          ctx.beginPath();
+          for (let i = 0; i < flakes.length; i++) {
+            const f = flakes[i];
+            ctx.moveTo(f.x + f.r + 0.4, f.y + 0.4);
+            ctx.arc(f.x, f.y + 0.4, f.r + 0.4, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+
+        if (farFlakes.length > 0) {
+          ctx.fillStyle = isDark ? 'rgba(232, 244, 255, 0.45)' : 'rgba(255, 255, 255, 0.72)';
+          ctx.beginPath();
+          for (let i = 0; i < farFlakes.length; i++) {
+            const f = farFlakes[i];
+            ctx.moveTo(f.x + f.r, f.y);
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+
+        if (nearFlakes.length > 0) {
+          ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.85)' : 'rgba(255, 255, 255, 0.96)';
+          ctx.beginPath();
+          for (let i = 0; i < nearFlakes.length; i++) {
+            const f = nearFlakes[i];
+            ctx.moveTo(f.x + f.r, f.y);
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
+
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
-        f.y += f.speedY * mobileSpeedBoost * dt;
+        f.y += f.speedY * dt;
         f.x += (f.speedX + Math.sin(tick * f.swayFreq + f.phase) * f.swayAmp) * dt;
         f.rotation += f.rotSpeed * dt;
 
         if (f.y > height + 16) {
           const nextFlake = createFlake(width, height, false);
-          if (isMobile) nextFlake.isCrystal = false;
           flakes[i] = nextFlake;
           continue;
         }
         if (f.x < -16) f.x = width + 14;
         if (f.x > width + 16) f.x = -14;
 
-        if (!isMobile && f.isCrystal) {
+        if (f.isCrystal) {
           if (isDark) {
             drawCrystal(
               ctx,
@@ -208,21 +266,14 @@ export function SnowfallOverlay() {
             );
           }
         } else if (isDark) {
-          if (isMobile) {
-            ctx.fillStyle = `rgba(240, 248, 255, ${f.alpha * 0.75})`;
-            ctx.beginPath();
-            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.45);
-            grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
-            grad.addColorStop(0.55, `rgba(226, 240, 255, ${f.alpha * 0.55})`);
-            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.arc(f.x, f.y, f.r * 1.45, 0, Math.PI * 2);
-            ctx.fill();
-          }
+          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 1.45);
+          grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
+          grad.addColorStop(0.55, `rgba(226, 240, 255, ${f.alpha * 0.55})`);
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r * 1.45, 0, Math.PI * 2);
+          ctx.fill();
         } else {
           ctx.fillStyle = `rgba(130, 158, 186, ${f.alpha * 0.34})`;
           ctx.beginPath();

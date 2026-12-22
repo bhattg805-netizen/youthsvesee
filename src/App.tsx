@@ -458,9 +458,16 @@ function AppContent() {
     return <LoginPage onLogin={login} />;
   };
 
+  const isAdminPanelView =
+    !loading &&
+    viewMode === 'dashboard' &&
+    Boolean(firebaseUser && user && token) &&
+    adminActive &&
+    isSuperAdminUser(user, adminEmail);
+
   return (
     <div className="relative min-h-screen">
-      <SnowfallOverlay />
+      {!isAdminPanelView && <SnowfallOverlay />}
       {renderActiveView()}
     </div>
   );
