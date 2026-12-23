@@ -26,6 +26,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { AdminCryptoStatus, CryptoTransaction, AdminPaytmStatus, PaytmTransaction } from '../types';
+import { invalidatePublicSettingsClientCache } from '../lib/api';
 
 interface PaymentSettingsManagerProps {
   token: string;
@@ -48,6 +49,7 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<'bharatpe' | 'crypto' | 'phonepe' | 'paytm' | 'gpay' | 'autocredit' | 'mobile_otp'>('bharatpe');
   const [loading, setLoading] = useState(false);
+  const [savingStatusKey, setSavingStatusKey] = useState<string>('');
   const [copiedField, setCopiedField] = useState<string>('');
 
   // Crypto Merchant Admin Status & Ledger States
@@ -145,6 +147,56 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
     setTimeout(() => setCopiedField(''), 2000);
   };
 
+  const broadcastSettingsUpdate = async (fallbackSettings?: any) => {
+    invalidatePublicSettingsClientCache();
+    try {
+      const publicRes = await fetch('/api/public-settings', { cache: 'no-store' });
+      if (publicRes.ok) {
+        const publicData = await publicRes.json();
+        localStorage.setItem('youthsmm_public_settings', JSON.stringify(publicData));
+      } else if (fallbackSettings) {
+        localStorage.setItem('youthsmm_public_settings', JSON.stringify(fallbackSettings));
+      }
+      window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
+    } catch (_) {}
+  };
+
+  // Save a single gateway Enable/Disable toggle immediately so it never reverts on refresh or tab switch
+  const handleToggleGatewayStatus = async (key: string, nextValue: string, label: string) => {
+    const prevValue = panelSettings[key];
+    setPanelSettings((prev: any) => ({ ...prev, [key]: nextValue }));
+    setSavingStatusKey(key);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ [key]: nextValue }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (data.settings) {
+          setPanelSettings(data.settings);
+        }
+        await broadcastSettingsUpdate();
+        const isActive = nextValue !== 'disabled' && nextValue !== 'unlinked';
+        showSuccess(`${label} ${isActive ? 'enabled' : 'disabled'} successfully!`);
+        if (onRefreshStats) onRefreshStats();
+      } else {
+        setPanelSettings((prev: any) => ({ ...prev, [key]: prevValue }));
+        showError(data.error || `Failed to update ${label} status.`);
+      }
+    } catch (err) {
+      console.error(err);
+      setPanelSettings((prev: any) => ({ ...prev, [key]: prevValue }));
+      showError(`Network error while updating ${label} status.`);
+    } finally {
+      setSavingStatusKey('');
+    }
+  };
+
   // Save All Payment Settings to Backend
   const handleSaveAllSettings = async (customPayload?: any) => {
     setLoading(true);
@@ -164,15 +216,18 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
         const mergedSettings = data.settings || payloadToSend;
         if (mergedSettings) {
           setPanelSettings(mergedSettings);
-          try {
-            localStorage.setItem('youthsmm_public_settings', JSON.stringify(mergedSettings));
-            window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
-          } catch (_) {}
         }
+        await broadcastSettingsUpdate(mergedSettings);
         if (activeSubTab === 'crypto') {
           showSuccess('Crypto Payment settings saved successfully! ✓');
         } else if (activeSubTab === 'paytm') {
           showSuccess('Paytm Payment settings saved successfully! ✓');
+        } else if (activeSubTab === 'phonepe') {
+          showSuccess('PhonePe settings saved successfully! ✓');
+        } else if (activeSubTab === 'gpay') {
+          showSuccess('Google Pay settings saved successfully! ✓');
+        } else if (activeSubTab === 'autocredit') {
+          showSuccess('Auto-credit settings saved successfully! ✓');
         } else {
           showSuccess(`BharatPe UPI ID updated to "${payloadToSend.bharatpeVpa || 'saved UPI'}" & QR generated! ✓`);
         }
@@ -333,16 +388,20 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
       {activeSubTab === 'bharatpe' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className={`lg:col-span-7 ${cardBg} p-6 rounded-2xl border space-y-6 shadow-xs`}>
-            <div className="flex items-center justify-between border-b border-white/5 pb-4">
+            <div className="flex items-center justify-between flex-wrap gap-3 border-b border-white/5 pb-4">
               <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400 font-bold text-sm">
+                <div className="w-10 h-10 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400 font-bold text-sm shrink-0">
                   ₹BP
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                  <h3 className="text-sm font-bold text-white flex items-center flex-wrap gap-2">
                     <span>BharatPe Dynamic UPI Gateway</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-300 border border-teal-500/20 uppercase font-mono">
-                      Active
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full border uppercase font-mono ${
+                      panelSettings.bharatpeStatus === 'unlinked'
+                        ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                        : 'bg-teal-500/10 text-teal-300 border-teal-500/20'
+                    }`}>
+                      {panelSettings.bharatpeStatus === 'unlinked' ? 'Disabled' : 'Active'}
                     </span>
                   </h3>
                   <p className="text-[11px] text-gray-400">Zero transaction fees • Instant peer-to-peer bank settlement</p>
@@ -351,8 +410,13 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
 
               <select
                 value={panelSettings.bharatpeStatus || 'linked'}
-                onChange={e => setPanelSettings({ ...panelSettings, bharatpeStatus: e.target.value })}
-                className="px-3 py-1.5 rounded-xl bg-[#0b101f] border border-teal-500/30 text-xs font-bold text-teal-300 focus:outline-none cursor-pointer"
+                disabled={savingStatusKey === 'bharatpeStatus'}
+                onChange={e => handleToggleGatewayStatus('bharatpeStatus', e.target.value, 'BharatPe UPI')}
+                className={`px-3 py-1.5 rounded-xl bg-[#0b101f] border text-xs font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                  panelSettings.bharatpeStatus === 'unlinked'
+                    ? 'border-red-500/40 text-red-300'
+                    : 'border-teal-500/30 text-teal-300'
+                }`}
               >
                 <option value="linked">Enabled (Active)</option>
                 <option value="unlinked">Disabled (Inactive)</option>
@@ -559,16 +623,20 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
       {activeSubTab === 'phonepe' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className={`lg:col-span-7 ${cardBg} p-6 rounded-2xl border space-y-6 shadow-xs`}>
-            <div className="flex items-center justify-between border-b border-white/5 pb-4">
+            <div className="flex items-center justify-between flex-wrap gap-3 border-b border-white/5 pb-4">
               <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 font-bold text-lg">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 font-bold text-lg shrink-0">
                   पे
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                  <h3 className="text-sm font-bold text-white flex items-center flex-wrap gap-2">
                     <span>PhonePe UPI Gateway & QR</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-300 border border-purple-500/20 uppercase font-mono">
-                      Active
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full border uppercase font-mono ${
+                      panelSettings.phonepeStatus === 'disabled'
+                        ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                        : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                    }`}>
+                      {panelSettings.phonepeStatus === 'disabled' ? 'Disabled' : 'Active'}
                     </span>
                   </h3>
                   <p className="text-[11px] text-gray-400">Accept direct payments from PhonePe with instant UTR verification</p>
@@ -577,8 +645,13 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
 
               <select
                 value={panelSettings.phonepeStatus || 'enabled'}
-                onChange={e => setPanelSettings({ ...panelSettings, phonepeStatus: e.target.value })}
-                className="px-3 py-1.5 rounded-xl bg-[#0b101f] border border-purple-500/30 text-xs font-bold text-purple-300 focus:outline-none cursor-pointer"
+                disabled={savingStatusKey === 'phonepeStatus'}
+                onChange={e => handleToggleGatewayStatus('phonepeStatus', e.target.value, 'PhonePe UPI')}
+                className={`px-3 py-1.5 rounded-xl bg-[#0b101f] border text-xs font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                  panelSettings.phonepeStatus === 'disabled'
+                    ? 'border-red-500/40 text-red-300'
+                    : 'border-purple-500/30 text-purple-300'
+                }`}
               >
                 <option value="enabled">Enabled (Active)</option>
                 <option value="disabled">Disabled (Inactive)</option>
@@ -675,8 +748,13 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
                   </div>
                   <select
                     value={panelSettings.phonepeBonusStatus || 'enabled'}
-                    onChange={e => setPanelSettings({ ...panelSettings, phonepeBonusStatus: e.target.value })}
-                    className="px-2 py-1 rounded bg-[#070b14] border border-white/10 text-[11px] text-purple-300 font-bold focus:outline-none"
+                    disabled={savingStatusKey === 'phonepeBonusStatus'}
+                    onChange={e => handleToggleGatewayStatus('phonepeBonusStatus', e.target.value, 'PhonePe Bonus QR')}
+                    className={`px-2 py-1 rounded bg-[#070b14] border text-[11px] font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                      panelSettings.phonepeBonusStatus === 'disabled'
+                        ? 'border-red-500/40 text-red-300'
+                        : 'border-white/10 text-purple-300'
+                    }`}
                   >
                     <option value="enabled">Active</option>
                     <option value="disabled">Disabled</option>
@@ -721,14 +799,24 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
 
           {/* PhonePe QR Preview */}
           <div className={`lg:col-span-5 ${cardBg} p-6 rounded-2xl border flex flex-col items-center justify-center space-y-4 shadow-xs`}>
-            <div className="text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400 bg-purple-500/10 px-2.5 py-1 rounded-full border border-purple-500/20">
-                PhonePe Standee Preview
+            <div className="text-center space-y-1">
+              <span className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full border inline-block ${
+                panelSettings.phonepeStatus === 'disabled'
+                  ? 'text-red-400 bg-red-500/10 border-red-500/30'
+                  : 'text-purple-400 bg-purple-500/10 border-purple-500/20'
+              }`}>
+                {panelSettings.phonepeStatus === 'disabled' ? 'Disabled • Hidden on Website' : 'PhonePe Standee Preview'}
               </span>
-              <p className="text-xs text-gray-400 mt-1">Rendered with PhonePe colors & VPA</p>
+              <p className="text-xs text-gray-400 mt-1">
+                {panelSettings.phonepeStatus === 'disabled'
+                  ? 'Turn on Enabled (Active) to show PhonePe on Add Funds'
+                  : 'Rendered with PhonePe colors & VPA'}
+              </p>
             </div>
 
-            <div className="w-56 rounded-[2rem] p-4 bg-gradient-to-b from-[#5f259f] to-[#3d126b] border border-purple-500/40 shadow-2xl flex flex-col items-center select-none text-white">
+            <div className={`w-56 rounded-[2rem] p-4 bg-gradient-to-b from-[#5f259f] to-[#3d126b] border border-purple-500/40 shadow-2xl flex flex-col items-center select-none text-white transition-opacity ${
+              panelSettings.phonepeStatus === 'disabled' ? 'opacity-45 grayscale' : ''
+            }`}>
               <div className="flex items-center space-x-2 mb-3">
                 <div className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-[#5f259f] font-bold text-base shadow-sm">
                   पे
@@ -773,14 +861,21 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Settings Column */}
             <div className={`lg:col-span-7 ${cardBg} p-6 rounded-2xl border space-y-5 shadow-xs`}>
-              <div className="flex items-center justify-between border-b border-white/5 pb-4">
+              <div className="flex items-center justify-between flex-wrap gap-3 border-b border-white/5 pb-4">
                 <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 font-bold text-sm">
+                  <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400 font-bold text-sm shrink-0">
                     Paytm
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                    <h3 className="text-sm font-bold text-white flex items-center flex-wrap gap-2">
                       <span>Paytm Merchant Payment Gateway</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full border uppercase font-mono ${
+                        panelSettings.paytmStatus === 'disabled'
+                          ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                          : 'bg-blue-500/10 text-blue-300 border-blue-500/25'
+                      }`}>
+                        {panelSettings.paytmStatus === 'disabled' ? 'Disabled' : 'Active'}
+                      </span>
                     </h3>
                     <p className="text-[11px] text-gray-400">Official Paytm Dynamic QR &amp; automatic checksum/webhook wallet verification</p>
                   </div>
@@ -788,8 +883,13 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
 
                 <select
                   value={panelSettings.paytmStatus || 'enabled'}
-                  onChange={e => setPanelSettings({ ...panelSettings, paytmStatus: e.target.value })}
-                  className="px-3 py-1.5 rounded-xl bg-[#0b101f] border border-blue-500/30 text-xs font-bold text-blue-300 focus:outline-none cursor-pointer"
+                  disabled={savingStatusKey === 'paytmStatus'}
+                  onChange={e => handleToggleGatewayStatus('paytmStatus', e.target.value, 'Paytm Payment')}
+                  className={`px-3 py-1.5 rounded-xl bg-[#0b101f] border text-xs font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                    panelSettings.paytmStatus === 'disabled'
+                      ? 'border-red-500/40 text-red-300'
+                      : 'border-blue-500/30 text-blue-300'
+                  }`}
                 >
                   <option value="enabled">Enabled (Active)</option>
                   <option value="disabled">Disabled (Inactive)</option>
@@ -1092,16 +1192,20 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
       {activeSubTab === 'gpay' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className={`lg:col-span-7 ${cardBg} p-6 rounded-2xl border space-y-6 shadow-xs`}>
-            <div className="flex items-center justify-between border-b border-white/5 pb-4">
+            <div className="flex items-center justify-between flex-wrap gap-3 border-b border-white/5 pb-4">
               <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-bold text-sm">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-bold text-sm shrink-0">
                   GPay
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white flex items-center space-x-2">
+                  <h3 className="text-sm font-bold text-white flex items-center flex-wrap gap-2">
                     <span>Google Pay & Custom All-in-One UPI</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 uppercase font-mono">
-                      Active
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full border uppercase font-mono ${
+                      panelSettings.gpayStatus === 'disabled'
+                        ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                        : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                    }`}>
+                      {panelSettings.gpayStatus === 'disabled' ? 'Disabled' : 'Active'}
                     </span>
                   </h3>
                   <p className="text-[11px] text-gray-400">Works seamlessly across BHIM, Cred, GPay, and all bank UPI apps</p>
@@ -1110,8 +1214,13 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
 
               <select
                 value={panelSettings.gpayStatus || 'enabled'}
-                onChange={e => setPanelSettings({ ...panelSettings, gpayStatus: e.target.value })}
-                className="px-3 py-1.5 rounded-xl bg-[#0b101f] border border-amber-500/30 text-xs font-bold text-amber-300 focus:outline-none cursor-pointer"
+                disabled={savingStatusKey === 'gpayStatus'}
+                onChange={e => handleToggleGatewayStatus('gpayStatus', e.target.value, 'Google Pay')}
+                className={`px-3 py-1.5 rounded-xl bg-[#0b101f] border text-xs font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                  panelSettings.gpayStatus === 'disabled'
+                    ? 'border-red-500/40 text-red-300'
+                    : 'border-amber-500/30 text-amber-300'
+                }`}
               >
                 <option value="enabled">Enabled (Active)</option>
                 <option value="disabled">Disabled (Inactive)</option>
@@ -1573,21 +1682,35 @@ export const PaymentSettingsManager: React.FC<PaymentSettingsManagerProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Settings Column */}
             <div className={`lg:col-span-7 ${cardBg} p-6 rounded-2xl border space-y-5 shadow-xs`}>
-              <div className="flex items-center justify-between border-b border-white/5 pb-4">
+              <div className="flex items-center justify-between flex-wrap gap-3 border-b border-white/5 pb-4">
                 <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
                     <Coins className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-white">Crypto Merchant Gateway</h3>
+                    <h3 className="text-sm font-bold text-white flex items-center flex-wrap gap-2">
+                      <span>Crypto Merchant Gateway</span>
+                      <span className={`text-[10px] px-2 py-0.5 rounded-full border uppercase font-mono ${
+                        panelSettings.cryptoStatus === 'disabled'
+                          ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                          : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                      }`}>
+                        {panelSettings.cryptoStatus === 'disabled' ? 'Disabled' : 'Active'}
+                      </span>
+                    </h3>
                     <p className="text-[11px] text-gray-400">USDT (TRC20 / BEP20) automated invoice & signed webhook verification</p>
                   </div>
                 </div>
 
                 <select
                   value={panelSettings.cryptoStatus || 'enabled'}
-                  onChange={e => setPanelSettings({ ...panelSettings, cryptoStatus: e.target.value })}
-                  className="px-3 py-1.5 rounded-xl bg-[#0b101f] border border-emerald-500/30 text-xs font-bold text-emerald-300 focus:outline-none cursor-pointer"
+                  disabled={savingStatusKey === 'cryptoStatus'}
+                  onChange={e => handleToggleGatewayStatus('cryptoStatus', e.target.value, 'Crypto Payment')}
+                  className={`px-3 py-1.5 rounded-xl bg-[#0b101f] border text-xs font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                    panelSettings.cryptoStatus === 'disabled'
+                      ? 'border-red-500/40 text-red-300'
+                      : 'border-emerald-500/30 text-emerald-300'
+                  }`}
                 >
                   <option value="enabled">Enabled (Active)</option>
                   <option value="disabled">Disabled</option>

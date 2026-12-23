@@ -59,7 +59,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
   const [qrSaved, setQrSaved] = useState<boolean>(false);
 
   // Payment Gateway Method Switcher ('bharatpe' default preserved)
-  const [paymentMethod, setPaymentMethod] = useState<'bharatpe' | 'paytm' | 'crypto'>('bharatpe');
+  const [paymentMethod, setPaymentMethod] = useState<'bharatpe' | 'phonepe' | 'paytm' | 'crypto'>('bharatpe');
 
   // Crypto Merchant Payment Gateway States
   const [cryptoConfig, setCryptoConfig] = useState<CryptoGatewayConfig | null>(null);
@@ -84,9 +84,34 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
   const [pollingPaytmStatus, setPollingPaytmStatus] = useState<boolean>(false);
   const [paytmCountdownLabel, setPaytmCountdownLabel] = useState<string>('');
 
-  // BharatPe Merchant Details from Backend / Admin Settings
+  // BharatPe & PhonePe Merchant Details / Status from Backend / Admin Settings
   const bharatpeMerchantName = publicSettings?.bharatpeMerchantName || publicSettings?.allUpiMerchantName || 'PRIYA';
   const bharatpeVpa = publicSettings?.bharatpeVpa || publicSettings?.allUpiVpa || 'BHARATPE2H0D0Q1Y4T29351@unitype';
+  const isBharatpeEnabled = publicSettings?.bharatpeStatus !== 'unlinked';
+  const isPhonepeEnabled = publicSettings?.phonepeStatus === 'enabled';
+  const isPhonepeBonusEnabled = publicSettings?.phonepeBonusStatus === 'enabled';
+  const isPaytmEnabled = publicSettings?.paytmStatus !== 'disabled';
+  const isCryptoEnabled = publicSettings?.cryptoStatus !== 'disabled';
+  const phonepeTitle = publicSettings?.phonepeTitle || 'PhonePe UPI';
+  const phonepeMerchantName = publicSettings?.phonepeMerchantName || 'YouthSMM PhonePe';
+  const phonepeVpa = (publicSettings?.phonepeVpa || '8795005604@ybl').trim();
+  const phonepeQrUrl = publicSettings?.phonepeQrUrl?.trim()
+    ? publicSettings.phonepeQrUrl.trim()
+    : `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(
+        `upi://pay?pa=${phonepeVpa}&pn=${encodeURIComponent(phonepeMerchantName)}&cu=INR`
+      )}`;
+  const phonepeBonusPercent = publicSettings?.phonepeBonusPercent || '2';
+  const phonepeBonusMinAmount = publicSettings?.phonepeBonusMinAmount || '1000';
+
+  useEffect(() => {
+    if (paymentMethod === 'phonepe' && !isPhonepeEnabled) {
+      setPaymentMethod(isBharatpeEnabled ? 'bharatpe' : isPaytmEnabled ? 'paytm' : isCryptoEnabled ? 'crypto' : 'bharatpe');
+    } else if (paymentMethod === 'bharatpe' && !isBharatpeEnabled) {
+      if (isPhonepeEnabled) setPaymentMethod('phonepe');
+      else if (isPaytmEnabled) setPaymentMethod('paytm');
+      else if (isCryptoEnabled) setPaymentMethod('crypto');
+    }
+  }, [paymentMethod, isPhonepeEnabled, isBharatpeEnabled, isPaytmEnabled, isCryptoEnabled]);
 
   // Fetch payments list
   const fetchPayments = async () => {
@@ -480,13 +505,12 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
       )}`;
   const activeQrUrl = qrType === 'bharatpe' ? officialBharatPeQrUrl : dynamicQrUrl;
 
-  const handleDownloadQr = async () => {
-    if (downloadingQr || !activeQrUrl) return;
+  const handleDownloadQrForUrl = async (url: string, filename: string) => {
+    if (downloadingQr || !url) return;
     setDownloadingQr(true);
     setQrSaved(false);
-    const filename = `youthsmm-bharatpe-qr-${Math.round(activeAmountVal)}.png`;
     try {
-      const response = await fetch(activeQrUrl);
+      const response = await fetch(url);
       if (!response.ok) throw new Error('QR fetch failed');
       const blob = await response.blob();
       const blobUrl = URL.createObjectURL(blob);
@@ -501,7 +525,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
       setTimeout(() => setQrSaved(false), 2500);
     } catch {
       const link = document.createElement('a');
-      link.href = activeQrUrl;
+      link.href = url;
       link.download = filename;
       document.body.appendChild(link);
       link.click();
@@ -511,6 +535,9 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     }
   };
 
+  const handleDownloadQr = () =>
+    handleDownloadQrForUrl(activeQrUrl, `youthsmm-bharatpe-qr-${Math.round(activeAmountVal)}.png`);
+
   // Step 2: Submit 12-Digit UTR for Automated Verification
   const handleVerifyPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -518,7 +545,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     setSuccessMsg('');
     setPendingMsg('');
 
-    const depositAmt = lockedAmount || parseFloat(amount);
+    const depositAmt = paymentMethod === 'phonepe' ? parseFloat(amount) : (lockedAmount || parseFloat(amount));
     if (isNaN(depositAmt) || depositAmt < 10) {
       setErrorMsg('Please enter a valid deposit amount (minimum ₹10).');
       return;
@@ -550,7 +577,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
           orderRef: orderRef || undefined,
           utr: cleanUtr,
           amount: depositAmt,
-          paymentMethod: 'BharatPe UPI QR',
+          paymentMethod: paymentMethod === 'phonepe' ? 'PhonePe UPI' : 'BharatPe UPI QR',
         }),
       });
 
@@ -616,20 +643,39 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
         {/* Gateway Method Selector */}
         <div className="flex items-center justify-between flex-wrap gap-2 pb-4 border-b border-white/5">
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setPaymentMethod('bharatpe')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center space-x-1.5 border transition-all cursor-pointer ${
-                paymentMethod === 'bharatpe'
-                  ? 'bg-[#FF3030]/15 text-[#FF3030] border-[#FF3030]/30 shadow-xs'
-                  : isDarkMode
-                  ? 'bg-[#141414] border-[#292929] text-gray-400 hover:text-white'
-                  : 'bg-gray-50 border-gray-200 text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>BharatPe Instant UPI</span>
-            </button>
+            {isBharatpeEnabled && (
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('bharatpe')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center space-x-1.5 border transition-all cursor-pointer ${
+                  paymentMethod === 'bharatpe'
+                    ? 'bg-[#FF3030]/15 text-[#FF3030] border-[#FF3030]/30 shadow-xs'
+                    : isDarkMode
+                    ? 'bg-[#141414] border-[#292929] text-gray-400 hover:text-white'
+                    : 'bg-gray-50 border-gray-200 text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>BharatPe Instant UPI</span>
+              </button>
+            )}
+
+            {isPhonepeEnabled && (
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('phonepe')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center space-x-1.5 border transition-all cursor-pointer ${
+                  paymentMethod === 'phonepe'
+                    ? 'bg-purple-500/15 text-purple-400 border-purple-500/40 shadow-xs'
+                    : isDarkMode
+                    ? 'bg-[#141414] border-[#292929] text-gray-400 hover:text-white'
+                    : 'bg-gray-50 border-gray-200 text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <Smartphone className="w-3.5 h-3.5" />
+                <span>{phonepeTitle}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -667,6 +713,11 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>Zero Fee • Instant UTR Credit</span>
             </span>
+          ) : paymentMethod === 'phonepe' ? (
+            <span className="text-xs font-bold text-purple-400 bg-purple-500/10 border border-purple-500/25 px-3 py-1 rounded-full flex items-center space-x-1.5">
+              <span className="w-2 h-2 rounded-full bg-purple-400 animate-pulse" />
+              <span>PhonePe QR • Instant UTR Credit</span>
+            </span>
           ) : paymentMethod === 'paytm' ? (
             <span className="text-xs font-bold text-[#00BAF2] bg-[#00BAF2]/10 border border-[#00BAF2]/25 px-3 py-1 rounded-full flex items-center space-x-1.5">
               <span className="w-2 h-2 rounded-full bg-[#00BAF2] animate-pulse" />
@@ -679,6 +730,149 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
             </span>
           )}
         </div>
+
+        {/* ======================================================================= */}
+        {/* PHONEPE UPI PAYMENT FLOW (Controlled by Admin phonepeStatus Toggle)     */}
+        {/* ======================================================================= */}
+        {paymentMethod === 'phonepe' && (
+          <div className="space-y-6 animate-in fade-in duration-200">
+            {!isPhonepeEnabled ? (
+              <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex items-start space-x-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>PhonePe UPI is currently disabled. Please choose another payment method.</span>
+              </div>
+            ) : (
+              <div className={`p-5 sm:p-6 rounded-2xl border ${
+                isDarkMode ? 'bg-[#141414] border-purple-500/25' : 'bg-purple-50/40 border-purple-200'
+              } space-y-4`}>
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-purple-400 flex items-center space-x-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>{phonepeTitle} — {phonepeMerchantName}</span>
+                  </span>
+                  {isPhonepeBonusEnabled && (
+                    <span className="text-[11px] font-bold text-purple-300 bg-purple-500/15 px-2.5 py-0.5 rounded-full border border-purple-500/30">
+                      +{phonepeBonusPercent}% Bonus on ₹{phonepeBonusMinAmount}+
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-col items-center justify-center space-y-3 pt-1">
+                  <div className="qr-preserve-white p-3 sm:p-3.5 rounded-2xl bg-white shadow-xl border-2 border-purple-500/40 shrink-0 max-w-full">
+                    <img
+                      src={phonepeQrUrl}
+                      alt="PhonePe UPI QR"
+                      className="w-[200px] sm:w-[240px] h-auto object-contain rounded-xl mx-auto block"
+                      loading="lazy"
+                      decoding="async"
+                      referrerPolicy="no-referrer"
+                    />
+                    <div className="mt-2 text-center flex flex-wrap items-center justify-center gap-1.5">
+                      <span className="text-[11px] font-mono font-bold text-gray-800 bg-gray-50 px-2.5 py-0.5 rounded-md border border-gray-300 break-all">
+                        UPI: {phonepeVpa}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="w-full max-w-sm space-y-2">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadQrForUrl(phonepeQrUrl, 'youthsmm-phonepe-qr.png')}
+                        disabled={downloadingQr}
+                        className="py-3 px-3 rounded-2xl bg-purple-600 hover:bg-purple-500 disabled:opacity-70 text-white font-bold text-xs sm:text-sm shadow-lg transition-all flex items-center justify-center space-x-1.5 active:scale-[0.99] min-h-[46px] cursor-pointer"
+                      >
+                        {qrSaved ? <Check className="w-4 h-4 shrink-0" /> : <Download className="w-4 h-4 shrink-0" />}
+                        <span>{downloadingQr ? 'Saving...' : qrSaved ? 'QR Saved' : 'Save QR'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(phonepeVpa, 'phonepe_vpa_copy')}
+                        className={`py-3 px-3 rounded-2xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center space-x-1.5 active:scale-[0.99] min-h-[46px] cursor-pointer border ${
+                          isDarkMode
+                            ? 'bg-[#1A1A1A] hover:bg-[#262626] border-[#333333] text-white'
+                            : 'bg-white hover:bg-gray-50 border-gray-300 text-gray-900'
+                        }`}
+                      >
+                        {copiedText === 'phonepe_vpa_copy' ? (
+                          <Check className="w-4 h-4 shrink-0 text-emerald-500" />
+                        ) : (
+                          <Copy className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{copiedText === 'phonepe_vpa_copy' ? 'Copied!' : 'Copy UPI ID'}</span>
+                      </button>
+                    </div>
+                    <p className={`text-[11px] text-center leading-snug ${isDarkMode ? 'text-gray-400' : 'text-gray-600'}`}>
+                      Save QR &amp; scan from gallery in PhonePe / GPay / Paytm, or paste UPI ID, then submit your 12-digit UTR below.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleVerifyPayment} className="w-full max-w-sm space-y-2.5 pt-1">
+                    {errorMsg && (
+                      <div className="w-full p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start space-x-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="min-w-0 flex-1 font-semibold leading-relaxed">{errorMsg}</span>
+                      </div>
+                    )}
+                    {pendingMsg && (
+                      <div className="w-full p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex items-start space-x-2">
+                        <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="min-w-0 flex-1 font-semibold leading-relaxed">{pendingMsg}</span>
+                      </div>
+                    )}
+                    {successMsg && (
+                      <div className="w-full p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-start space-x-2">
+                        <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="min-w-0 flex-1 font-bold leading-relaxed">{successMsg}</span>
+                      </div>
+                    )}
+                    <input
+                      type="number"
+                      min="10"
+                      step="any"
+                      placeholder="Amount paid (₹ min 10)"
+                      value={amount}
+                      onChange={(e) => {
+                        setAmount(e.target.value);
+                        setErrorMsg('');
+                      }}
+                      className={`w-full px-4 py-3 rounded-xl font-mono text-sm font-bold focus:outline-none ${
+                        isDarkMode
+                          ? 'bg-[#101010] border border-[#2A2A2A] focus:border-purple-500 text-white placeholder-gray-500'
+                          : 'bg-white border border-gray-300 focus:border-purple-500 text-gray-900 placeholder-gray-400'
+                      }`}
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={12}
+                      placeholder="Enter 12-digit UTR"
+                      value={utr}
+                      onChange={(e) => {
+                        setUtr(e.target.value.replace(/\D/g, '').slice(0, 12));
+                        setErrorMsg('');
+                      }}
+                      className={`w-full px-4 py-3 rounded-xl font-mono text-sm font-bold tracking-wider focus:outline-none ${
+                        isDarkMode
+                          ? 'bg-[#101010] border border-[#2A2A2A] focus:border-purple-500 text-white placeholder-gray-500'
+                          : 'bg-white border border-gray-300 focus:border-purple-500 text-gray-900 placeholder-gray-400'
+                      }`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting || cleanUtrDigits.length !== 12}
+                      className="w-full py-3.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-black text-xs sm:text-sm uppercase tracking-wider transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                    >
+                      {submitting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                      <span>{submitting ? 'Verifying UTR...' : 'Verify PhonePe Payment'}</span>
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ======================================================================= */}
         {/* PAYTM QR PAYMENT GATEWAY FLOW (Matches Crypto QR Auto-Verify UX)       */}
@@ -1246,7 +1440,13 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
         {/* ======================================================================= */}
         {/* STAGE 1: ENTER AMOUNT (BEFORE QR IS GENERATED)                          */}
         {/* ======================================================================= */}
-        {paymentMethod === 'bharatpe' && (!isQrGenerated ? (
+        {paymentMethod === 'bharatpe' && !isBharatpeEnabled && (
+          <div className="p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs flex items-start space-x-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>BharatPe UPI is currently disabled. Please choose another payment method.</span>
+          </div>
+        )}
+        {paymentMethod === 'bharatpe' && isBharatpeEnabled && (!isQrGenerated ? (
           <div className="space-y-6 animate-in fade-in duration-200">
             <div className="space-y-2">
               <label className={`block text-xs font-black uppercase tracking-wider ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
