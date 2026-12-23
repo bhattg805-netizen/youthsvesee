@@ -17,6 +17,7 @@ import {
   Coins,
   ExternalLink,
   Timer,
+  Download,
 } from 'lucide-react';
 import type { CryptoGatewayConfig, CryptoTransaction, PaytmGatewayConfig, PaytmTransaction } from '../types';
 
@@ -54,6 +55,8 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
   const [payments, setPayments] = useState<any[]>([]);
   const [copiedText, setCopiedText] = useState<string>('');
   const [qrType, setQrType] = useState<'bharatpe' | 'dynamic'>('bharatpe');
+  const [downloadingQr, setDownloadingQr] = useState<boolean>(false);
+  const [qrSaved, setQrSaved] = useState<boolean>(false);
 
   // Payment Gateway Method Switcher ('bharatpe' default preserved)
   const [paymentMethod, setPaymentMethod] = useState<'bharatpe' | 'paytm' | 'crypto'>('bharatpe');
@@ -464,16 +467,49 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     setPendingMsg('');
   };
 
-  // Dynamic UPI Payload for the active locked amount
+  // Dynamic UPI Payload for the active locked amount (keep '@' unencoded in pa= for UPI app compatibility)
   const activeAmountVal = lockedAmount || parseFloat(amount) || 10;
+  const cleanBharatpeVpa = bharatpeVpa.trim();
   const noteText = orderRef ? orderRef : `Deposit-${user?.id || 'User'}`;
-  const activeUpiPayload = `upi://pay?pa=${encodeURIComponent(bharatpeVpa)}&pn=${encodeURIComponent(bharatpeMerchantName)}&am=${activeAmountVal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(noteText)}`;
+  const activeUpiPayload = `upi://pay?pa=${cleanBharatpeVpa}&pn=${encodeURIComponent(bharatpeMerchantName)}&am=${activeAmountVal.toFixed(2)}&cu=INR&tn=${encodeURIComponent(noteText)}`;
   const dynamicQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(activeUpiPayload)}`;
   const officialBharatPeQrUrl = publicSettings?.bharatpeQrUrl?.trim()
     ? publicSettings.bharatpeQrUrl.trim()
     : `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(
-        `upi://pay?pa=${encodeURIComponent(bharatpeVpa)}&pn=${encodeURIComponent(bharatpeMerchantName)}&cu=INR&tn=YouthSMM`
+        `upi://pay?pa=${cleanBharatpeVpa}&pn=${encodeURIComponent(bharatpeMerchantName)}&cu=INR&tn=YouthSMM`
       )}`;
+  const activeQrUrl = qrType === 'bharatpe' ? officialBharatPeQrUrl : dynamicQrUrl;
+
+  const handleDownloadQr = async () => {
+    if (downloadingQr || !activeQrUrl) return;
+    setDownloadingQr(true);
+    setQrSaved(false);
+    const filename = `youthsmm-bharatpe-qr-${Math.round(activeAmountVal)}.png`;
+    try {
+      const response = await fetch(activeQrUrl);
+      if (!response.ok) throw new Error('QR fetch failed');
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+      setQrSaved(true);
+      setTimeout(() => setQrSaved(false), 2500);
+    } catch {
+      const link = document.createElement('a');
+      link.href = activeQrUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      setDownloadingQr(false);
+    }
+  };
 
   // Step 2: Submit 12-Digit UTR for Automated Verification
   const handleVerifyPayment = async (e: React.FormEvent) => {
@@ -1424,14 +1460,46 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                   </p>
                 </div>
 
-                {/* Direct Open in UPI App Button (Above UTR Box) */}
-                <a
-                  href={activeUpiPayload}
-                  className="w-full max-w-sm py-3.5 px-4 rounded-2xl bg-[#FF3030] hover:bg-[#E02424] text-white font-bold text-sm shadow-lg shadow-red-950/40 transition-all flex items-center justify-center space-x-2 active:scale-[0.99] min-h-[46px]"
-                >
-                  <Smartphone className="w-4 h-4 shrink-0" />
-                  <span>Open in UPI App (Pay ₹{activeAmountVal.toFixed(2)})</span>
-                </a>
+                {/* Reliable Mobile Payment Actions (Above UTR Box) — avoids NPCI/PhonePe security decline on unsigned upi:// links */}
+                <div className="w-full max-w-sm space-y-2">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleDownloadQr}
+                      disabled={downloadingQr}
+                      className="py-3 px-3 rounded-2xl bg-[#FF3030] hover:bg-[#E02424] disabled:opacity-70 text-white font-bold text-xs sm:text-sm shadow-lg shadow-red-950/40 transition-all flex items-center justify-center space-x-1.5 active:scale-[0.99] min-h-[46px] cursor-pointer"
+                    >
+                      {qrSaved ? (
+                        <Check className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <Download className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>
+                        {downloadingQr ? 'Saving...' : qrSaved ? 'QR Saved' : 'Save QR'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(cleanBharatpeVpa, 'vpa_btn_copy')}
+                      className={`py-3 px-3 rounded-2xl font-bold text-xs sm:text-sm transition-all flex items-center justify-center space-x-1.5 active:scale-[0.99] min-h-[46px] cursor-pointer border ${
+                        isDarkMode
+                          ? 'bg-[#1A1A1A] hover:bg-[#262626] border-[#333333] text-white'
+                          : 'bg-white hover:bg-gray-50 border-gray-300 text-gray-900'
+                      }`}
+                    >
+                      {copiedText === 'vpa_btn_copy' ? (
+                        <Check className="w-4 h-4 shrink-0 text-emerald-500" />
+                      ) : (
+                        <Copy className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{copiedText === 'vpa_btn_copy' ? 'Copied!' : 'Copy UPI ID'}</span>
+                    </button>
+                  </div>
+                  <p className={`text-[11px] text-center leading-snug ${isDarkMode ? 'text-gray-400' : 'text-gray-600'}`}>
+                    Save QR &amp; scan from gallery in PhonePe / GPay / Paytm, or paste UPI ID to pay ₹{activeAmountVal.toFixed(2)}.
+                  </p>
+                </div>
 
                 {/* UTR Input Box & Verification - In exact position where UPI ID/VPA card was */}
                 <form onSubmit={handleVerifyPayment} className="w-full max-w-sm space-y-2.5 pt-1">

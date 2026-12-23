@@ -4284,7 +4284,7 @@ router.post('/user/deposit/create-order', requireAuth, async (req: AuthRequest, 
     }).returning();
 
     // Generate specific BharatPe QR payload & URL with exact amount embedded
-    const upiPayload = `upi://pay?pa=${encodeURIComponent(vpa)}&pn=${encodeURIComponent(merchantName)}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent(orderRef)}`;
+    const upiPayload = `upi://pay?pa=${vpa.trim()}&pn=${encodeURIComponent(merchantName)}&am=${amt.toFixed(2)}&cu=INR&tn=${encodeURIComponent(orderRef)}`;
     const upiQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(upiPayload)}`;
 
     await logActivity(req.user.id, 'Deposit Order Initiated', `Created BharatPe deposit order ${orderRef} for ₹${amt}`, req.ip);
