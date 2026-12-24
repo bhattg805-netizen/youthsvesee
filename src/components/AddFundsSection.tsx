@@ -405,7 +405,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     setPaytmError('');
     setPaytmSuccess('');
     const amt = parseFloat(paytmAmount);
-    const minInr = paytmConfig?.minDepositInr || 10;
+    const minInr = paytmConfig?.minDepositInr || 1;
     if (isNaN(amt) || amt < minInr) {
       setPaytmError(`Minimum Paytm deposit amount is ₹${minInr}.`);
       return;
@@ -449,8 +449,8 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     setPendingMsg('');
 
     const amtToUse = customAmt !== undefined ? customAmt : parseFloat(amount);
-    if (isNaN(amtToUse) || amtToUse < 10) {
-      setErrorMsg('Please enter a valid deposit amount of at least ₹10.');
+    if (isNaN(amtToUse) || amtToUse < 1) {
+      setErrorMsg('Please enter a valid deposit amount of at least ₹1.');
       return;
     }
 
@@ -546,8 +546,8 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     setPendingMsg('');
 
     const depositAmt = paymentMethod === 'phonepe' ? parseFloat(amount) : (lockedAmount || parseFloat(amount));
-    if (isNaN(depositAmt) || depositAmt < 10) {
-      setErrorMsg('Please enter a valid deposit amount (minimum ₹10).');
+    if (isNaN(depositAmt) || depositAmt < 1) {
+      setErrorMsg('Please enter a valid deposit amount (minimum ₹1).');
       return;
     }
 
@@ -603,7 +603,6 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
     }
   };
 
-  const quickAmounts = [50, 100, 200, 500, 1000, 2000];
   const cleanUtrDigits = utr.trim().replace(/\D/g, '');
 
   return (
@@ -829,9 +828,9 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                     )}
                     <input
                       type="number"
-                      min="10"
+                      min="1"
                       step="any"
-                      placeholder="Amount paid (₹ min 10)"
+                      placeholder="Amount paid (₹ min 1)"
                       value={amount}
                       onChange={(e) => {
                         setAmount(e.target.value);
@@ -893,15 +892,15 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
               <div className="space-y-5">
                 <div className="space-y-2">
                   <label className={`block text-xs font-black uppercase tracking-wider ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-                    Deposit Amount in INR (Minimum ₹{paytmConfig?.minDepositInr || 10})
+                    Deposit Amount in INR (Minimum ₹{paytmConfig?.minDepositInr || 1})
                   </label>
                   <div className="relative">
                     <span className="absolute left-4 top-1/2 -translate-y-1/2 font-mono font-black text-[#00BAF2] text-2xl pointer-events-none">₹</span>
                     <input
                       type="number"
-                      min={paytmConfig?.minDepositInr || 10}
+                      min={paytmConfig?.minDepositInr || 1}
                       step="any"
-                      placeholder={`Enter INR amount (e.g. ${Math.max(100, paytmConfig?.minDepositInr || 10)})`}
+                      placeholder={`Enter INR amount (e.g. ${paytmConfig?.minDepositInr || 1})`}
                       value={paytmAmount}
                       onChange={(e) => {
                         setPaytmAmount(e.target.value);
@@ -925,28 +924,6 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {[50, 100, 200, 500, 1000, 2000].map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => {
-                        setPaytmAmount(String(q));
-                        setPaytmError('');
-                      }}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold font-mono transition-all cursor-pointer ${
-                        paytmAmount === String(q)
-                          ? 'bg-[#002E6E] text-white ring-2 ring-[#00BAF2]/50 shadow-md'
-                          : isDarkMode
-                          ? 'bg-[#141414] border border-[#262626] text-gray-300 hover:border-[#00BAF2]'
-                          : 'bg-gray-50 border border-gray-200 text-gray-700 hover:border-[#00BAF2]'
-                      }`}
-                    >
-                      +₹{q}
-                    </button>
-                  ))}
-                </div>
-
                 {paytmError && (
                   <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start space-x-2.5">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -957,7 +934,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                 <button
                   type="button"
                   onClick={handleCreatePaytmOrder}
-                  disabled={creatingPaytmOrder || !paytmAmount || parseFloat(paytmAmount) < (paytmConfig?.minDepositInr || 10)}
+                  disabled={creatingPaytmOrder || !paytmAmount || parseFloat(paytmAmount) < (paytmConfig?.minDepositInr || 1)}
                   className="w-full py-4 px-5 rounded-2xl font-black text-sm uppercase tracking-wider text-white shadow-xl bg-gradient-to-r from-[#002E6E] to-[#00BAF2] hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center justify-center space-x-2 cursor-pointer"
                 >
                   {creatingPaytmOrder ? (
@@ -970,7 +947,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                       <Smartphone className="w-5 h-5 shrink-0" />
                       <span>
                         Generate Paytm QR{' '}
-                        {paytmAmount && parseFloat(paytmAmount) >= (paytmConfig?.minDepositInr || 10)
+                        {paytmAmount && parseFloat(paytmAmount) >= (paytmConfig?.minDepositInr || 1)
                           ? `(₹${parseFloat(paytmAmount).toFixed(2)})`
                           : ''}
                       </span>
@@ -1450,7 +1427,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
           <div className="space-y-6 animate-in fade-in duration-200">
             <div className="space-y-2">
               <label className={`block text-xs font-black uppercase tracking-wider ${isDarkMode ? 'text-gray-300' : 'text-gray-700'}`}>
-                Enter Deposit Amount (Minimum ₹10)
+                Enter Deposit Amount (Minimum ₹1)
               </label>
               
               <div className="relative">
@@ -1459,10 +1436,10 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
                 </span>
                 <input
                   type="number"
-                  min="10"
+                  min="1"
                   step="any"
                   autoFocus
-                  placeholder="Enter amount (e.g. 100)"
+                  placeholder="Enter amount (e.g. 1)"
                   value={amount}
                   onChange={(e) => {
                     setAmount(e.target.value);
@@ -1483,34 +1460,6 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
               </div>
             </div>
 
-            {/* Quick Amount Shortcuts */}
-            <div className="space-y-1.5">
-              <span className={`text-[11px] font-bold ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-                Quick Amount Shortcuts:
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {quickAmounts.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => {
-                      setAmount(q.toString());
-                      setErrorMsg('');
-                    }}
-                    className={`px-4 py-2.5 min-h-[44px] min-w-[70px] flex items-center justify-center rounded-xl text-xs sm:text-sm font-bold font-mono transition-all cursor-pointer ${
-                      amount === q.toString()
-                        ? 'bg-[#FF3030] text-white shadow-md shadow-red-950/40 ring-2 ring-[#FF3030]/40'
-                        : isDarkMode
-                        ? 'bg-[#141414] border border-[#262626] text-gray-300 hover:border-[#FF3030] hover:text-white'
-                        : 'bg-gray-50 border border-gray-200 text-gray-700 hover:border-[#FF3030] shadow-xs'
-                    }`}
-                  >
-                    +₹{q}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Error Message if any */}
             {errorMsg && (
               <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-start space-x-2.5 animate-in fade-in">
@@ -1523,7 +1472,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
             <button
               type="button"
               onClick={() => handleGenerateQr()}
-              disabled={generatingQr || !amount || parseFloat(amount) < 10}
+              disabled={generatingQr || !amount || parseFloat(amount) < 1}
               className="w-full py-4 px-5 rounded-2xl font-black text-sm uppercase tracking-wider text-white shadow-xl shadow-red-950/50 bg-[#FF3030] hover:bg-[#E02424] disabled:opacity-40 disabled:cursor-not-allowed transition-all flex items-center justify-center space-x-2 cursor-pointer hover:scale-[1.01] active:scale-98"
             >
               {generatingQr ? (
@@ -1534,7 +1483,7 @@ export const AddFundsSection: React.FC<AddFundsSectionProps> = ({
               ) : (
                 <>
                   <CreditCard className="w-5 h-5 shrink-0" />
-                  <span>Generate QR Code {amount && parseFloat(amount) >= 10 ? `(₹${parseFloat(amount).toFixed(2)})` : ''}</span>
+                  <span>Generate QR Code {amount && parseFloat(amount) >= 1 ? `(₹${parseFloat(amount).toFixed(2)})` : ''}</span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </>
               )}

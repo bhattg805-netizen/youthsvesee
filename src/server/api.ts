@@ -1170,7 +1170,7 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   // 6. Paytm Direct / Official Paytm Gateway
   paytmStatus: 'enabled',
   paytmTitle: 'Paytm Payment',
-  paytmMinDeposit: '10',
+  paytmMinDeposit: '1',
   paytmVpa: '8795005604@paytm',
   paytmMerchantName: 'YouthSMM Paytm',
   paytmQrUrl: '',
@@ -4291,8 +4291,8 @@ router.post('/user/deposit/create-order', requireAuth, async (req: AuthRequest, 
     const { amount, bonusPercent } = req.body;
 
     const amt = parseFloat(amount);
-    if (isNaN(amt) || amt < 10) {
-      return res.status(400).json({ error: 'Invalid deposit amount. Minimum is ₹10.' });
+    if (isNaN(amt) || amt < 1) {
+      return res.status(400).json({ error: 'Invalid deposit amount. Minimum is ₹1.' });
     }
 
     const settingsMap = await getSettingsMap();
@@ -5095,8 +5095,8 @@ router.post('/user/add-funds-bharatpe', requireAuth, async (req: AuthRequest, re
     const { amount, utr, paymentMethod, bonusPercent } = req.body;
 
     const amt = parseFloat(amount);
-    if (isNaN(amt) || amt < 10) {
-      return res.status(400).json({ error: 'Invalid deposit amount. Minimum is ₹10.' });
+    if (isNaN(amt) || amt < 1) {
+      return res.status(400).json({ error: 'Invalid deposit amount. Minimum is ₹1.' });
     }
 
     const cleanUtr = String(utr || '').trim().replace(/\D/g, '');
@@ -5854,7 +5854,7 @@ function getPaytmGatewaySettings(settingsMap: Record<string, string>) {
   const title = settingsMap['paytmTitle'] || 'Paytm Payment';
   const minDepositInr = Math.max(
     1,
-    parseFloat(settingsMap['paytmMinDeposit'] || process.env.PAYTM_MIN_DEPOSIT || '10') || 10
+    parseFloat(settingsMap['paytmMinDeposit'] || process.env.PAYTM_MIN_DEPOSIT || '1') || 1
   );
   const instructions =
     settingsMap['paytmInstructions'] ||
