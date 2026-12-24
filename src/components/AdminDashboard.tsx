@@ -65,6 +65,7 @@ import {
 } from 'lucide-react';
 import { User, Category, Service, Order, Ticket as TicketType, Coupon, Announcement, ActivityLog, Appointment } from '../types.ts';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
+import { PopupNotificationModal } from './PopupNotificationModal.tsx';
 import { PRESET_ICONS, getCategoryIcon } from '../lib/icons.tsx';
 import { getApiUrl, invalidatePublicSettingsClientCache } from '../lib/api.ts';
 import {
@@ -642,6 +643,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     greetingNotice: 'Place a new order in a few taps — orders delivered on YouthSMM | Main SMM Provider.',
     lowBalanceAlertEnabled: 'enabled',
     lowBalanceThreshold: '50',
+    popupNotificationEnabled: 'enabled',
+    popupNotificationTitle: 'Join our Telegram channel for updates & offers',
+    popupNotificationMessage: '',
+    popupNotificationButtonText: 'Join channel',
+    popupNotificationButtonUrl: 'https://t.me/securesmmtursted',
+    popupNotificationDelaySec: '2',
+    popupNotificationPages: 'both',
+    popupNotificationFrequency: 'once_per_session',
+    popupNotificationRevision: '1',
     sidebarAddFundsBtnText: '+ Add funds',
     sidebarLevelNum: 'Level 3',
     sidebarLevelName: 'BRONZE',
@@ -741,6 +751,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   });
 
   const [adminPaymentMethodTab, setAdminPaymentMethodTab] = useState<'all_upi' | 'phonepe' | 'phonepe_bonus' | 'binance' | 'crypto' | 'paytm' | 'gpay' | 'manual_bank' | 'global_gateways'>('all_upi');
+  const [showPopupPreview, setShowPopupPreview] = useState(false);
+  const [savingPopupNotif, setSavingPopupNotif] = useState(false);
 
   // BharatPe Linking State
   const [setupStep, setSetupStep] = useState<'intro' | 'mobile' | 'otp'>('intro');
@@ -2488,6 +2500,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       showError('Network error while updating BharatPe status.');
     } finally {
       setBpLoading(false);
+    }
+  };
+
+  const handleSavePopupNotification = async (overrideEnabled?: 'enabled' | 'disabled') => {
+    const nextEnabled = overrideEnabled ?? (panelSettings.popupNotificationEnabled || 'enabled');
+    const nextRevision = overrideEnabled ? panelSettings.popupNotificationRevision || '1' : String(Date.now());
+    const payload = {
+      popupNotificationEnabled: nextEnabled,
+      popupNotificationTitle: (panelSettings.popupNotificationTitle || '').trim() || 'Join our Telegram channel for updates & offers',
+      popupNotificationMessage: panelSettings.popupNotificationMessage || '',
+      popupNotificationButtonText: panelSettings.popupNotificationButtonText || '',
+      popupNotificationButtonUrl: panelSettings.popupNotificationButtonUrl || '',
+      popupNotificationDelaySec: String(panelSettings.popupNotificationDelaySec ?? '2'),
+      popupNotificationPages: panelSettings.popupNotificationPages || 'both',
+      popupNotificationFrequency: panelSettings.popupNotificationFrequency || 'once_per_session',
+      popupNotificationRevision: nextRevision,
+    };
+    setPanelSettings((prev: any) => ({ ...prev, ...payload }));
+    setSavingPopupNotif(true);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        invalidatePublicSettingsClientCache();
+        if (data.settings) setPanelSettings(data.settings);
+        try {
+          const pubRes = await fetch('/api/public-settings', { cache: 'no-store' });
+          if (pubRes.ok) {
+            localStorage.setItem('youthsmm_public_settings', JSON.stringify(await pubRes.json()));
+          }
+          window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
+        } catch (_) {}
+        showSuccess(
+          overrideEnabled
+            ? `Popup notification ${overrideEnabled === 'enabled' ? 'enabled' : 'disabled'}!`
+            : 'Popup notification saved & published!'
+        );
+      } else {
+        showError(data.error || 'Failed to save popup notification.');
+      }
+    } catch {
+      showError('Network error while saving popup notification.');
+    } finally {
+      setSavingPopupNotif(false);
     }
   };
 
@@ -9355,6 +9418,199 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   </div>
                 </div>
               </div>
+
+              {/* Box 5.5: Popup Screen Notification Modal Settings */}
+              <div className="glass-card p-6 rounded-2xl border border-white/5 space-y-6 lg:col-span-2">
+                <div className="flex items-center justify-between flex-wrap gap-3 border-b border-white/5 pb-3">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2 bg-[#F05A3E]/15 text-[#F05A3E] rounded-lg">
+                      <Megaphone className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center flex-wrap gap-2">
+                        <span>Popup Screen Notification</span>
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full border uppercase font-mono ${
+                          panelSettings.popupNotificationEnabled === 'disabled'
+                            ? 'bg-red-500/10 text-red-400 border-red-500/30'
+                            : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25'
+                        }`}>
+                          {panelSettings.popupNotificationEnabled === 'disabled' ? 'Disabled' : 'Active'}
+                        </span>
+                      </h4>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        Show a centered popup alert (like Telegram join offer) on visitors&apos; screens and manage it anytime.
+                      </p>
+                    </div>
+                  </div>
+
+                  <select
+                    value={panelSettings.popupNotificationEnabled || 'enabled'}
+                    disabled={savingPopupNotif}
+                    onChange={e => handleSavePopupNotification(e.target.value === 'disabled' ? 'disabled' : 'enabled')}
+                    className={`px-3 py-1.5 rounded-xl bg-[#0b101f] border text-xs font-bold focus:outline-none cursor-pointer disabled:opacity-60 ${
+                      panelSettings.popupNotificationEnabled === 'disabled'
+                        ? 'border-red-500/40 text-red-300'
+                        : 'border-emerald-500/40 text-emerald-300'
+                    }`}
+                  >
+                    <option value="enabled">Enabled (Active)</option>
+                    <option value="disabled">Disabled (Hidden)</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                  <div className="lg:col-span-7 space-y-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Popup Heading / Title</label>
+                      <input
+                        type="text"
+                        placeholder="Join our Telegram channel for updates & offers"
+                        value={panelSettings.popupNotificationTitle ?? ''}
+                        onChange={e => setPanelSettings({ ...panelSettings, popupNotificationTitle: e.target.value })}
+                        className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs focus:outline-none focus:border-[#F05A3E] transition-colors"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Optional Subtitle / Message</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Leave empty for clean heading + button layout"
+                        value={panelSettings.popupNotificationMessage ?? ''}
+                        onChange={e => setPanelSettings({ ...panelSettings, popupNotificationMessage: e.target.value })}
+                        className="w-full px-4 py-2.5 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs focus:outline-none focus:border-[#F05A3E] transition-colors resize-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Button Text</label>
+                        <input
+                          type="text"
+                          placeholder="Join channel"
+                          value={panelSettings.popupNotificationButtonText ?? ''}
+                          onChange={e => setPanelSettings({ ...panelSettings, popupNotificationButtonText: e.target.value })}
+                          className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs focus:outline-none focus:border-[#F05A3E] transition-colors"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Button Link (URL)</label>
+                        <input
+                          type="text"
+                          placeholder="https://t.me/securesmmtursted"
+                          value={panelSettings.popupNotificationButtonUrl ?? ''}
+                          onChange={e => setPanelSettings({ ...panelSettings, popupNotificationButtonUrl: e.target.value })}
+                          className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs font-mono focus:outline-none focus:border-[#F05A3E] transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Show On</label>
+                        <select
+                          value={panelSettings.popupNotificationPages || 'both'}
+                          onChange={e => setPanelSettings({ ...panelSettings, popupNotificationPages: e.target.value })}
+                          className="w-full px-3 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs focus:outline-none focus:border-[#F05A3E] cursor-pointer"
+                        >
+                          <option value="both">Landing &amp; Dashboard</option>
+                          <option value="landing">Landing Page Only</option>
+                          <option value="dashboard">Dashboard Only</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Delay (Seconds)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="30"
+                          step="1"
+                          value={panelSettings.popupNotificationDelaySec ?? '2'}
+                          onChange={e => setPanelSettings({ ...panelSettings, popupNotificationDelaySec: e.target.value })}
+                          className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs font-mono focus:outline-none focus:border-[#F05A3E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Frequency</label>
+                        <select
+                          value={panelSettings.popupNotificationFrequency || 'once_per_session'}
+                          onChange={e => setPanelSettings({ ...panelSettings, popupNotificationFrequency: e.target.value })}
+                          className="w-full px-3 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs focus:outline-none focus:border-[#F05A3E] cursor-pointer"
+                        >
+                          <option value="once_per_session">Once per Session</option>
+                          <option value="once_per_day">Once per Day</option>
+                          <option value="every_visit">Every Page Load</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSavePopupNotification()}
+                        disabled={savingPopupNotif}
+                        className="px-5 py-2.5 rounded-xl bg-[#F05A3E] hover:bg-[#E04B30] disabled:opacity-60 text-white font-bold text-xs shadow-lg transition-all flex items-center space-x-2 cursor-pointer"
+                      >
+                        {savingPopupNotif && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Save &amp; Publish Popup</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowPopupPreview(true)}
+                        className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 font-bold text-xs transition-all flex items-center space-x-1.5 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview Live</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Live Mini Preview */}
+                  <div className="lg:col-span-5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">Live Preview</div>
+                    <div className={`rounded-2xl p-5 bg-black/50 border border-white/5 flex items-center justify-center min-h-[190px] transition-opacity ${
+                      panelSettings.popupNotificationEnabled === 'disabled' ? 'opacity-45 grayscale' : ''
+                    }`}>
+                      <div className="relative w-full max-w-[340px] rounded-[20px] bg-[#2C1A15] border border-[#7C4A3A]/60 shadow-2xl p-5">
+                        <div className="absolute top-3 right-3 w-7 h-7 rounded-lg bg-white/10 text-white/90 flex items-center justify-center">
+                          <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                        </div>
+                        <div className="text-[16px] font-black text-white leading-snug pr-8">
+                          {(panelSettings.popupNotificationTitle || 'Join our Telegram channel for updates & offers').trim()}
+                        </div>
+                        {(panelSettings.popupNotificationMessage || '').trim() && (
+                          <p className="mt-2 text-xs text-[#E5CFC7] leading-relaxed whitespace-pre-line">
+                            {panelSettings.popupNotificationMessage}
+                          </p>
+                        )}
+                        {(panelSettings.popupNotificationButtonText || 'Join channel').trim() && (
+                          <div className="mt-4">
+                            <span className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#F05A3E] text-white font-bold text-xs shadow-md">
+                              {panelSettings.popupNotificationButtonText || 'Join channel'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <p className="text-[10px] text-gray-500 mt-2">
+                      Saving &amp; publishing pushes the new popup to users even if they dismissed the previous one.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {showPopupPreview && (
+                <PopupNotificationModal
+                  publicSettings={panelSettings}
+                  page="landing"
+                  forcePreview
+                  onClosePreview={() => setShowPopupPreview(false)}
+                />
+              )}
 
               {/* Box 6: Child Panels Reseller Settings */}
               <div className="glass-card p-6 rounded-2xl border border-white/5 space-y-6 lg:col-span-2">

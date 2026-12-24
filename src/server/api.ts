@@ -1103,6 +1103,15 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   greetingNotice: 'Place a new order in a few taps — orders delivered on YouthSMM | Main SMM Provider.',
   lowBalanceAlertEnabled: 'enabled',
   lowBalanceThreshold: '50',
+  popupNotificationEnabled: 'enabled',
+  popupNotificationTitle: 'Join our Telegram channel for updates & offers',
+  popupNotificationMessage: '',
+  popupNotificationButtonText: 'Join channel',
+  popupNotificationButtonUrl: 'https://t.me/securesmmtursted',
+  popupNotificationDelaySec: '2',
+  popupNotificationPages: 'both',
+  popupNotificationFrequency: 'once_per_session',
+  popupNotificationRevision: '1',
 
   // 1. All UPI Payments (BharatPe / Multi-UPI Default)
   allUpiStatus: 'enabled',

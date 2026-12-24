@@ -7,6 +7,7 @@ import { updateSeoMetadata, PAGE_SEO_REGISTRY } from './utils/seo.ts';
 
 import { LoginPage } from './components/LoginPage.tsx';
 import { SnowfallOverlay } from './components/SnowfallOverlay.tsx';
+import { PopupNotificationModal } from './components/PopupNotificationModal.tsx';
 
 // Code-split authenticated dashboards and utility lookup so unauthenticated visitors never download heavy charts or admin tools
 const loadUserDashboardChunk = () => import('./components/UserDashboard.tsx');
@@ -465,9 +466,21 @@ function AppContent() {
     adminActive &&
     isSuperAdminUser(user, adminEmail);
 
+  const isDashboardView =
+    !loading &&
+    viewMode === 'dashboard' &&
+    Boolean(firebaseUser && user && token) &&
+    !isAdminPanelView;
+
   return (
     <div className="relative min-h-screen">
       {!isAdminPanelView && <SnowfallOverlay />}
+      {!isAdminPanelView && !loading && (
+        <PopupNotificationModal
+          publicSettings={publicSettings}
+          page={isDashboardView ? 'dashboard' : 'landing'}
+        />
+      )}
       {renderActiveView()}
     </div>
   );
