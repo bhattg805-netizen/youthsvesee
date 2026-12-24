@@ -640,6 +640,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     bannerBtnLink: 'affiliate',
     dashboardBanners: '',
     greetingNotice: 'Place a new order in a few taps — orders delivered on YouthSMM | Main SMM Provider.',
+    lowBalanceAlertEnabled: 'enabled',
+    lowBalanceThreshold: '50',
     sidebarAddFundsBtnText: '+ Add funds',
     sidebarLevelNum: 'Level 3',
     sidebarLevelName: 'BRONZE',
@@ -2376,13 +2378,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       });
       const data = await res.json();
       if (res.ok) {
+        invalidatePublicSettingsClientCache();
         if (data.settings) {
           setPanelSettings(data.settings);
         }
+        try {
+          const pubRes = await fetch('/api/public-settings', { cache: 'no-store' });
+          if (pubRes.ok) {
+            localStorage.setItem('youthsmm_public_settings', JSON.stringify(await pubRes.json()));
+          }
+          window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
+        } catch (_) {}
         setBharatpePhone('');
         setBharatpeMerchantName('');
         setBharatpeVpa('');
-        showSuccess(data.message || 'BharatPe unlinked successfully.');
+        showSuccess(data.message || 'BharatPe disabled & unlinked successfully.');
         setSetupStep('intro'); // Reset setup step to intro
       } else {
         showError(data.error || 'Failed to unlink.');
@@ -2416,21 +2426,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       });
       if (res.ok) {
         const data = await res.json();
+        invalidatePublicSettingsClientCache();
         const mergedSettings = data.settings || payload;
         if (mergedSettings) {
           setPanelSettings(mergedSettings);
-          try {
-            localStorage.setItem('youthsmm_public_settings', JSON.stringify(mergedSettings));
-            window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
-          } catch (_) {}
         }
-        showSuccess(`BharatPe UPI ID updated to "${payload.bharatpeVpa || ''}" & QR generated!`);
+        try {
+          const pubRes = await fetch('/api/public-settings', { cache: 'no-store' });
+          if (pubRes.ok) {
+            localStorage.setItem('youthsmm_public_settings', JSON.stringify(await pubRes.json()));
+          }
+          window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
+        } catch (_) {}
+        showSuccess(
+          payload.bharatpeStatus === 'unlinked'
+            ? 'BharatPe disabled successfully!'
+            : `BharatPe UPI ID updated to "${payload.bharatpeVpa || ''}" & QR generated!`
+        );
       } else {
         const data = await res.json();
         showError(data.error || 'Failed to save BharatPe changes.');
       }
     } catch (err) {
       showError('Error saving customized settings.');
+    } finally {
+      setBpLoading(false);
+    }
+  };
+
+  const handleToggleBharatpeStatus = async (nextStatus: 'linked' | 'unlinked') => {
+    const prevStatus = panelSettings.bharatpeStatus;
+    setPanelSettings((prev: any) => ({ ...prev, bharatpeStatus: nextStatus }));
+    setBpLoading(true);
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ bharatpeStatus: nextStatus }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        invalidatePublicSettingsClientCache();
+        if (data.settings) setPanelSettings(data.settings);
+        try {
+          const pubRes = await fetch('/api/public-settings', { cache: 'no-store' });
+          if (pubRes.ok) {
+            localStorage.setItem('youthsmm_public_settings', JSON.stringify(await pubRes.json()));
+          }
+          window.dispatchEvent(new CustomEvent('youthsmm_settings_updated'));
+        } catch (_) {}
+        showSuccess(`BharatPe ${nextStatus === 'linked' ? 'enabled' : 'disabled'} successfully!`);
+      } else {
+        setPanelSettings((prev: any) => ({ ...prev, bharatpeStatus: prevStatus }));
+        showError(data.error || 'Failed to update BharatPe status.');
+      }
+    } catch {
+      setPanelSettings((prev: any) => ({ ...prev, bharatpeStatus: prevStatus }));
+      showError('Network error while updating BharatPe status.');
     } finally {
       setBpLoading(false);
     }
@@ -9191,6 +9246,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     />
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Low Balance Alert Banner</label>
+                      <select
+                        value={panelSettings.lowBalanceAlertEnabled || 'enabled'}
+                        onChange={e => setPanelSettings({ ...panelSettings, lowBalanceAlertEnabled: e.target.value })}
+                        className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs font-semibold focus:outline-none focus:border-purple-500 cursor-pointer"
+                      >
+                        <option value="enabled">Enabled (Show to Users)</option>
+                        <option value="disabled">Disabled (Hidden)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Low Balance Alert Limit (₹)</label>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="50"
+                        value={panelSettings.lowBalanceThreshold ?? '50'}
+                        onChange={e => setPanelSettings({ ...panelSettings, lowBalanceThreshold: e.target.value })}
+                        className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white text-xs font-mono focus:outline-none focus:border-purple-500 transition-colors"
+                      />
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Sidebar "+ Add funds" Button</label>
@@ -9655,8 +9737,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           <span className="text-[10px] uppercase font-bold text-gray-400">Gateway:</span>
                           <select
                             value={panelSettings.bharatpeStatus || 'linked'}
-                            onChange={e => setPanelSettings({ ...panelSettings, bharatpeStatus: e.target.value })}
-                            className="px-1.5 py-0.5 rounded bg-transparent text-xs font-bold text-white focus:outline-none focus:border-pink-500 cursor-pointer"
+                            disabled={bpLoading}
+                            onChange={e => handleToggleBharatpeStatus(e.target.value === 'unlinked' ? 'unlinked' : 'linked')}
+                            className="px-1.5 py-0.5 rounded bg-transparent text-xs font-bold text-white focus:outline-none focus:border-pink-500 cursor-pointer disabled:opacity-60"
                           >
                             <option value="linked" className="bg-[#0b101f] text-emerald-400">Enabled (Active)</option>
                             <option value="unlinked" className="bg-[#0b101f] text-red-400">Disabled (Inactive)</option>
@@ -9912,6 +9995,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         </div>
 
                         <div className="flex flex-wrap gap-3 items-center pt-2">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBharatpeStatus('linked')}
+                            disabled={bpLoading}
+                            className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-xs font-bold text-white transition-all flex items-center space-x-2 shadow-lg hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                          >
+                            <CheckCircle className="w-4 h-4" />
+                            <span>Enable BharatPe</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => setSetupStep('mobile')}

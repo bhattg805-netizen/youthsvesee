@@ -72,6 +72,7 @@ export const orders = pgTable('orders', {
   serviceId: integer('service_id')
     .references(() => services.id, { onDelete: 'set null' }),
   serviceName: text('service_name'),
+  providerName: text('provider_name'),
   link: text('link').notNull(),
   quantity: integer('quantity').notNull(),
   charge: doublePrecision('charge').notNull(),

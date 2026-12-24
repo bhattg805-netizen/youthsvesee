@@ -467,6 +467,14 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [copiedOrderId, setCopiedOrderId] = useState<number | null>(null);
   const [copiedDetailsId, setCopiedDetailsId] = useState<number | null>(null);
   const [requestingRefill, setRequestingRefill] = useState<number | null>(null);
+  const [reorderingOrderId, setReorderingOrderId] = useState<number | null>(null);
+  const [lowBalanceDismissed, setLowBalanceDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('youthsmm_low_balance_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   // Order & UI Form States
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
@@ -936,6 +944,51 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     }
   };
 
+  const handleOneClickReorder = async (ord: Order) => {
+    if (reorderingOrderId !== null) return;
+    let resolvedServiceId = ord.serviceId ? Number(ord.serviceId) : undefined;
+    if (!resolvedServiceId && ord.serviceName) {
+      const targetName = ord.serviceName.trim().toLowerCase();
+      const matched = services.find((s) => s.name.trim().toLowerCase() === targetName);
+      if (matched) resolvedServiceId = matched.id;
+    }
+
+    if (!resolvedServiceId) {
+      showError('Original service is no longer available. Please place a new order manually.');
+      return;
+    }
+
+    setReorderingOrderId(ord.id);
+    const authToken = token || localStorage.getItem('smm_auth_token') || localStorage.getItem('youthsmm_token') || localStorage.getItem('auth_token') || '';
+    try {
+      const res = await fetch('/api/orders/new', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          serviceId: resolvedServiceId,
+          link: ord.link,
+          quantity: ord.quantity,
+        }),
+      });
+      const data = await res.json().catch(() => ({ error: 'Invalid response from server' }));
+      if (res.ok && data.success) {
+        const newId = data.order?.id ? ` #${data.order.id}` : '';
+        showSuccess(`Reordered successfully! New Order${newId} placed.`);
+        onRefreshProfile();
+        fetchDashboardData();
+      } else {
+        showError(data.error || 'Could not reorder. Please check your wallet balance and try again.');
+      }
+    } catch (err: any) {
+      showError(err?.message || 'Network error while reordering.');
+    } finally {
+      setReorderingOrderId(null);
+    }
+  };
+
   // Greeting helper based on exact local time
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -943,6 +996,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     if (hour >= 12 && hour < 17) return { text: 'Good afternoon', emoji: '☀️' };
     if (hour >= 17 && hour < 22) return { text: 'Good evening', emoji: '🌆' };
     return { text: 'Good night', emoji: '🌙' };
+  };
+
+  const lowBalanceThreshold = Math.max(1, Number(publicSettings?.lowBalanceThreshold ?? 50) || 50);
+  const isLowBalanceAlertEnabled = publicSettings?.lowBalanceAlertEnabled !== 'disabled';
+  const currentBalanceNum = Number(user?.balance || 0);
+  const isLowBalance = isLowBalanceAlertEnabled && currentBalanceNum < lowBalanceThreshold;
+
+  useEffect(() => {
+    if (!isLowBalance && lowBalanceDismissed) {
+      setLowBalanceDismissed(false);
+      try {
+        sessionStorage.removeItem('youthsmm_low_balance_dismissed');
+      } catch {}
+    }
+  }, [isLowBalance, lowBalanceDismissed]);
+
+  const handleDismissLowBalance = () => {
+    setLowBalanceDismissed(true);
+    try {
+      sessionStorage.setItem('youthsmm_low_balance_dismissed', '1');
+    } catch {}
   };
 
   // Place Order Handler
@@ -2175,15 +2249,30 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             {/* Right: 4 Compact Stat Metric Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5 w-full lg:w-auto flex-shrink-0">
               {/* 1. BALANCE */}
-              <div className={`${isDarkMode ? 'bg-[#141414] border border-[#262626] hover:border-[#FF3030]/40' : 'bg-[#FAF7EE] border border-[#EAE3D2] hover:shadow-xs'} rounded-xl sm:rounded-2xl p-2.5 sm:p-3 min-w-0 lg:min-w-[104px] xl:min-w-[112px] flex flex-col justify-between transition-all shadow-xs`}>
-                <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#FF3030] text-white flex items-center justify-center shadow-sm shadow-red-950/30">
-                  <Wallet className="w-3.5 h-3.5" />
+              <div className={`${
+                isLowBalance
+                  ? isDarkMode
+                    ? 'bg-[#1a1310] border border-amber-500/50 hover:border-amber-400'
+                    : 'bg-amber-50/70 border border-amber-300 hover:shadow-xs'
+                  : isDarkMode
+                  ? 'bg-[#141414] border border-[#262626] hover:border-[#FF3030]/40'
+                  : 'bg-[#FAF7EE] border border-[#EAE3D2] hover:shadow-xs'
+              } rounded-xl sm:rounded-2xl p-2.5 sm:p-3 min-w-0 lg:min-w-[104px] xl:min-w-[112px] flex flex-col justify-between transition-all shadow-xs`}>
+                <div className="flex items-center justify-between gap-1">
+                  <div className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg ${isLowBalance ? 'bg-amber-500' : 'bg-[#FF3030]'} text-white flex items-center justify-center shadow-sm shadow-red-950/30`}>
+                    <Wallet className="w-3.5 h-3.5" />
+                  </div>
+                  {isLowBalance && (
+                    <span className="text-[9px] font-black uppercase tracking-wide text-amber-500">
+                      Low
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1.5 sm:mt-2 min-w-0">
                   <div className={`text-[10px] font-bold uppercase tracking-wider truncate ${isDarkMode ? 'text-gray-300' : 'text-stone-600'}`}>
                     BALANCE
                   </div>
-                  <div className={`text-[13px] sm:text-sm lg:text-[15px] font-extrabold mt-0.5 tracking-tight tabular-nums truncate ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>
+                  <div className={`text-[13px] sm:text-sm lg:text-[15px] font-extrabold mt-0.5 tracking-tight tabular-nums truncate ${isLowBalance ? (isDarkMode ? 'text-amber-300' : 'text-amber-800') : (isDarkMode ? 'text-white' : 'text-stone-900')}`}>
                     {formatAmount(user.balance)}
                   </div>
                 </div>
@@ -2236,6 +2325,72 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Low Balance Alert Banner */}
+          {isLowBalance && !lowBalanceDismissed && activeTab !== 'add-funds' && (
+            <div
+              role="alert"
+              className={`rounded-2xl border p-3.5 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                currentBalanceNum <= 0
+                  ? isDarkMode
+                    ? 'bg-red-950/40 border-red-500/40 text-red-100'
+                    : 'bg-red-50 border-red-200 text-red-900'
+                  : isDarkMode
+                  ? 'bg-amber-950/35 border-amber-500/40 text-amber-100'
+                  : 'bg-amber-50 border-amber-300 text-amber-900'
+              }`}
+            >
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  currentBalanceNum <= 0
+                    ? 'bg-red-500/20 text-red-400'
+                    : 'bg-amber-500/20 text-amber-400'
+                }`}>
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-extrabold leading-tight">
+                    {currentBalanceNum <= 0 ? 'Wallet Balance Empty' : 'Low Wallet Balance Alert'}
+                  </div>
+                  <p className={`text-[11px] sm:text-xs mt-0.5 leading-snug ${
+                    currentBalanceNum <= 0
+                      ? isDarkMode ? 'text-red-200/85' : 'text-red-700'
+                      : isDarkMode ? 'text-amber-200/85' : 'text-amber-800'
+                  }`}>
+                    Your current balance is <strong className="font-mono">{formatAmount(currentBalanceNum)}</strong> (below {formatAmount(lowBalanceThreshold)}). Add funds to keep placing orders smoothly.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('add-funds')}
+                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-sm ${
+                    currentBalanceNum <= 0
+                      ? 'bg-[#FF3030] hover:bg-[#E02424] text-white'
+                      : 'bg-amber-500 hover:bg-amber-400 text-stone-950'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Funds</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDismissLowBalance}
+                  title="Dismiss alert"
+                  aria-label="Dismiss low balance alert"
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                    isDarkMode
+                      ? 'hover:bg-white/10 text-gray-300 hover:text-white'
+                      : 'hover:bg-black/10 text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* ========================================================================= */}
           {/* TAB 1: NEW ORDER / DASHBOARD (YouthSMM Bold Red Cards) */}
@@ -3668,6 +3823,22 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 <span>Refill In Progress</span>
                               </span>
                             )}
+
+                            {/* One Click Reorder Button (next to Request Refill) */}
+                            <button
+                              type="button"
+                              onClick={() => handleOneClickReorder(ord)}
+                              disabled={reorderingOrderId !== null}
+                              title="Place the same order again in one click"
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer border active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed ${
+                                isDarkMode
+                                  ? 'bg-[#C84918]/15 hover:bg-[#C84918]/25 border-[#C84918]/50 text-[#ff8654]'
+                                  : 'bg-orange-50 hover:bg-orange-100 border-orange-200 text-orange-700'
+                              }`}
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${reorderingOrderId === ord.id ? 'animate-spin' : ''}`} />
+                              <span>{reorderingOrderId === ord.id ? 'Reordering...' : 'One Click Reorder'}</span>
+                            </button>
                           </div>
 
                           {/* Quick Support Ticket Button */}

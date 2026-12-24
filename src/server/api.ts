@@ -1101,6 +1101,8 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   bannerBtnLink: 'affiliate',
   dashboardBanners: '',
   greetingNotice: 'Place a new order in a few taps — orders delivered on YouthSMM | Main SMM Provider.',
+  lowBalanceAlertEnabled: 'enabled',
+  lowBalanceThreshold: '50',
 
   // 1. All UPI Payments (BharatPe / Multi-UPI Default)
   allUpiStatus: 'enabled',
@@ -1260,13 +1262,28 @@ async function upsertSettingValue(key: string, value: string): Promise<void> {
   cachedPublicSettingsJson = null;
 }
 
-// Ensure the PRIYA BharatPe details are synchronized in the database
+// Ensure the PRIYA BharatPe details are initialized ONLY when missing (never re-enable if admin disabled it)
 async function initBharatpeSettings() {
   try {
+    const statusRow = await db.select().from(settings).where(eq(settings.key, 'bharatpeStatus')).limit(1);
+    const currentStatus = statusRow.length > 0 ? String(statusRow[0].value || '').trim() : '';
+
+    if (statusRow.length === 0 || currentStatus === '') {
+      if (statusRow.length > 0) {
+        await db.update(settings).set({ value: 'linked', updatedAt: new Date() }).where(eq(settings.key, 'bharatpeStatus'));
+      } else {
+        await db.insert(settings).values({ key: 'bharatpeStatus', value: 'linked' });
+      }
+    }
+
+    // Respect admin disabling/unlinking BharatPe — do not overwrite merchant fields while disabled
+    if (currentStatus === 'unlinked') {
+      return;
+    }
+
     const keysToVerify = {
       bharatpeMerchantName: 'PRIYA',
       bharatpeVpa: 'BHARATPE2H0D0Q1Y4T29351@unitype',
-      bharatpeStatus: 'linked',
       bharatpePhone: '8795005604'
     };
 
@@ -1274,9 +1291,8 @@ async function initBharatpeSettings() {
       const existing = await db.select().from(settings).where(eq(settings.key, key)).limit(1);
       if (existing.length > 0) {
         if (
-          existing[0].value === '' || 
-          existing[0].value === 'unlinked' || 
-          existing[0].value === '9988776655@bharatpe' || 
+          existing[0].value === '' ||
+          existing[0].value === '9988776655@bharatpe' ||
           existing[0].value === 'BharatPe Merchant' ||
           existing[0].value === '9988776655'
         ) {
@@ -3319,6 +3335,22 @@ export async function createOrderRecord(
   // 7. Status string
   const safeStatus = String(data.status || 'processing').toLowerCase().trim();
 
+  // 8. Best-effort snapshot of provider name so order history retains it even after provider deletion
+  let safeProviderName: string | null = null;
+  if (safeServiceId !== null) {
+    try {
+      const [svcProv] = await db
+        .select({ providerName: providers.name })
+        .from(services)
+        .leftJoin(providers, eq(services.providerId, providers.id))
+        .where(eq(services.id, safeServiceId))
+        .limit(1);
+      if (svcProv?.providerName) {
+        safeProviderName = svcProv.providerName;
+      }
+    } catch (_) {}
+  }
+
   // Insert into orders table with detailed error capture
   try {
     const [result] = await (txOrDb || db)
@@ -3327,6 +3359,7 @@ export async function createOrderRecord(
         userId: targetUserId,
         serviceId: safeServiceId,
         serviceName: data.serviceName || 'Service',
+        providerName: safeProviderName,
         link: safeLink,
         quantity: safeQty,
         charge: safeCharge,
@@ -3843,9 +3876,10 @@ router.get('/user/orders', requireAuth, async (req: AuthRequest, res) => {
           remains: orders.remains,
           refillStatus: orders.refillStatus,
           createdAt: orders.createdAt,
-          serviceName: sql<string>`COALESCE(${orders.serviceName}, ${services.name}, 'Service #' || ${orders.serviceId})`,
+          serviceId: orders.serviceId,
+          serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
           providerOrderId: orders.providerOrderId,
-          providerName: sql<string>`COALESCE(${providers.name}, 'ethicalsmm')`,
+          providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name}, 'ethicalsmm')`,
         })
         .from(orders)
         .leftJoin(services, eq(orders.serviceId, services.id))
@@ -3901,9 +3935,10 @@ router.post('/user/orders/sync', requireAuth, async (req: AuthRequest, res) => {
         remains: orders.remains,
         refillStatus: orders.refillStatus,
         createdAt: orders.createdAt,
-        serviceName: sql<string>`COALESCE(${orders.serviceName}, ${services.name}, 'Service #' || ${orders.serviceId})`,
+        serviceId: orders.serviceId,
+        serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
         providerOrderId: orders.providerOrderId,
-        providerName: sql<string>`COALESCE(${providers.name}, 'ethicalsmm')`,
+        providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name}, 'ethicalsmm')`,
       })
       .from(orders)
       .leftJoin(services, eq(orders.serviceId, services.id))
@@ -4082,11 +4117,11 @@ router.get('/user/refill-requests', requireAuth, async (req: AuthRequest, res) =
         link: orders.link,
         quantity: orders.quantity,
         charge: orders.charge,
-        serviceName: services.name,
+        serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, 'Deleted Service')`,
       })
       .from(refillRequests)
       .innerJoin(orders, eq(refillRequests.orderId, orders.id))
-      .innerJoin(services, eq(orders.serviceId, services.id))
+      .leftJoin(services, eq(orders.serviceId, services.id))
       .where(eq(refillRequests.userId, req.user.id))
       .orderBy(desc(refillRequests.createdAt));
 
@@ -6788,11 +6823,11 @@ router.get('/admin/orders', requireAdmin, async (req: AuthRequest, res) => {
         remains: orders.remains,
         refillStatus: orders.refillStatus,
         createdAt: orders.createdAt,
-        serviceName: sql<string>`COALESCE(${orders.serviceName}, ${services.name}, 'Service #' || ${orders.serviceId})`,
+        serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
         userEmail: sql<string>`COALESCE(${users.email}, 'User #' || ${orders.userId})`,
         userName: users.name,
         providerOrderId: orders.providerOrderId,
-        providerName: providers.name,
+        providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name})`,
       })
       .from(orders)
       .leftJoin(services, eq(orders.serviceId, services.id))
@@ -6831,9 +6866,9 @@ router.get('/admin/users/:id/orders', requireAdmin, async (req: AuthRequest, res
         remains: orders.remains,
         refillStatus: orders.refillStatus,
         createdAt: orders.createdAt,
-        serviceName: sql<string>`COALESCE(${orders.serviceName}, ${services.name}, 'Service #' || ${orders.serviceId})`,
+        serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
         providerOrderId: orders.providerOrderId,
-        providerName: providers.name,
+        providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name})`,
       })
       .from(orders)
       .leftJoin(services, eq(orders.serviceId, services.id))
@@ -7114,11 +7149,11 @@ router.get('/admin/refill-requests', requireAdmin, async (req: AuthRequest, res)
         link: orders.link,
         quantity: orders.quantity,
         charge: orders.charge,
-        serviceName: services.name,
+        serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, 'Deleted Service')`,
       })
       .from(refillRequests)
       .innerJoin(orders, eq(refillRequests.orderId, orders.id))
-      .innerJoin(services, eq(orders.serviceId, services.id))
+      .leftJoin(services, eq(orders.serviceId, services.id))
       .innerJoin(users, eq(refillRequests.userId, users.id))
       .orderBy(desc(refillRequests.createdAt));
 
@@ -7553,19 +7588,95 @@ router.put('/admin/providers/:id', requireAdmin, async (req: AuthRequest, res) =
   }
 });
 
+// Helper: snapshot serviceName and providerName onto orders before deleting providers or services so history is never lost
+async function snapshotOrderHistoryForServices(serviceIds?: number[]) {
+  try {
+    const query = db
+      .select({
+        id: services.id,
+        name: services.name,
+        providerName: providers.name,
+      })
+      .from(services)
+      .leftJoin(providers, eq(services.providerId, providers.id));
+
+    const svcRows = serviceIds && serviceIds.length > 0
+      ? await query.where(inArray(services.id, serviceIds))
+      : await query;
+
+    for (const svc of svcRows) {
+      try {
+        await db
+          .update(orders)
+          .set({ serviceName: svc.name })
+          .where(and(eq(orders.serviceId, svc.id), sql`(${orders.serviceName} IS NULL OR ${orders.serviceName} = '')`));
+      } catch (_) {}
+
+      if (svc.providerName) {
+        try {
+          await db
+            .update(orders)
+            .set({ providerName: svc.providerName })
+            .where(and(eq(orders.serviceId, svc.id), sql`(${orders.providerName} IS NULL OR ${orders.providerName} = '')`));
+        } catch (_) {}
+      }
+    }
+  } catch (err) {
+    console.warn('[ORDER HISTORY SNAPSHOT WARN]:', err);
+  }
+}
+
+async function snapshotOrderHistoryForProvider(provId: number) {
+  try {
+    const [prov] = await db.select({ name: providers.name }).from(providers).where(eq(providers.id, provId)).limit(1);
+    const provServices = await db
+      .select({ id: services.id, name: services.name })
+      .from(services)
+      .where(eq(services.providerId, provId));
+
+    for (const svc of provServices) {
+      try {
+        await db
+          .update(orders)
+          .set({ serviceName: svc.name })
+          .where(and(eq(orders.serviceId, svc.id), sql`(${orders.serviceName} IS NULL OR ${orders.serviceName} = '')`));
+      } catch (_) {}
+
+      if (prov?.name) {
+        try {
+          await db
+            .update(orders)
+            .set({ providerName: prov.name })
+            .where(and(eq(orders.serviceId, svc.id), sql`(${orders.providerName} IS NULL OR ${orders.providerName} = '')`));
+        } catch (_) {}
+      }
+    }
+  } catch (err) {
+    console.warn('[PROVIDER ORDER HISTORY SNAPSHOT WARN]:', err);
+  }
+}
+
 // Admin: Delete SMM Provider
 router.delete('/admin/providers/:id', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const provId = parseInt(req.params.id);
+    if (isNaN(provId)) {
+      return res.status(400).json({ error: 'Invalid provider ID.' });
+    }
+
+    // 1. Preserve original provider & service names in past orders BEFORE detaching the provider
+    await snapshotOrderHistoryForProvider(provId);
     
-    // Dissociate any services using this provider first to avoid constraint issues
+    // 2. Dissociate any services using this provider (keeps services & all previous order history intact)
     await db
       .update(services)
       .set({ providerId: null, providerServiceId: null })
       .where(eq(services.providerId, provId));
 
+    // 3. Delete the provider record
     await db.delete(providers).where(eq(providers.id, provId));
-    await logActivity(req.user?.id || null, 'Delete API Provider', `Deleted provider ID: ${provId}`, req.ip);
+    invalidateCatalogCache();
+    await logActivity(req.user?.id || null, 'Delete API Provider', `Deleted provider ID: ${provId} (order history preserved)`, req.ip);
     res.json({ success: true });
   } catch (error) {
     console.error('Delete provider error:', error);
@@ -8478,7 +8589,8 @@ router.delete('/admin/services/:id', requireAdmin, async (req: AuthRequest, res)
   try {
     const srvId = parseInt(req.params.id);
 
-    // 1. Detach orders referencing this service so user spending records and order history are NEVER deleted
+    // 1. Snapshot original service & provider names, then detach orders so history is NEVER deleted
+    await snapshotOrderHistoryForServices([srvId]);
     await db.update(orders).set({ serviceId: null }).where(eq(orders.serviceId, srvId));
 
     // 2. Delete favorite service associations
@@ -8522,7 +8634,8 @@ router.post('/admin/services/bulk-delete', requireAdmin, async (req: AuthRequest
 
     for (const chunk of srvChunks) {
       try {
-        // 1. Detach orders referencing these services so order history is PERMANENTLY preserved
+        // 1. Snapshot original service & provider names, then detach orders so history is PERMANENTLY preserved
+        await snapshotOrderHistoryForServices(chunk);
         await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, chunk));
 
         // 2. Delete favorite service associations
@@ -8537,6 +8650,7 @@ router.post('/admin/services/bulk-delete', requireAdmin, async (req: AuthRequest
         console.warn('[BULK SERVICE DELETE CHUNK ERROR]:', chunkErr);
         for (const singleId of chunk) {
           try {
+            await snapshotOrderHistoryForServices([singleId]);
             await db.update(orders).set({ serviceId: null }).where(eq(orders.serviceId, singleId));
             await db.delete(favoriteServices).where(eq(favoriteServices.serviceId, singleId));
             await db.delete(services).where(eq(services.id, singleId));
@@ -8569,7 +8683,8 @@ async function safeDeleteCategories(catIds: number[]) {
       const sIds = catServices.map(s => s.id);
 
       if (sIds.length > 0) {
-        // Detach orders referencing services in this category so user order history is NEVER erased
+        // Snapshot original service & provider names, then detach orders so history is NEVER erased
+        await snapshotOrderHistoryForServices(sIds);
         try {
           await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, sIds));
         } catch (_) {}
@@ -8618,7 +8733,8 @@ async function safeDeleteCategories(catIds: number[]) {
       if (serviceIds.length > 0) {
         const serviceChunks = chunkArray(serviceIds, 50);
         for (const sChunk of serviceChunks) {
-          // Detach orders referencing these services
+          // Snapshot original service & provider names, then detach orders
+          await snapshotOrderHistoryForServices(sChunk);
           try {
             await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, sChunk));
           } catch (_) {}
@@ -8705,7 +8821,8 @@ router.delete('/admin/categories/:id', requireAdmin, async (req: AuthRequest, re
 // Admin: Bulk Clear Catalog (Delete all categories and services)
 router.delete('/admin/clear-catalog', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    // 1. Detach all orders from catalog services so user order history and spending totals are PERMANENTLY preserved
+    // 1. Snapshot original service & provider names, then detach all orders so history & spent totals are PERMANENTLY preserved
+    await snapshotOrderHistoryForServices();
     await db.update(orders).set({ serviceId: null });
 
     // 2. Delete favorite services associations
@@ -8948,9 +9065,14 @@ router.post('/admin/bharatpe/verify-otp', requireAdmin, async (req: AuthRequest,
     // Immediately delete the OTP key from database upon successful verification so it cannot be re-used
     await db.delete(settings).where(eq(settings.key, otpKey));
 
+    cachedSettingsMap = null;
+    cachedSettingsTimestamp = 0;
+    cachedPublicSettingsJson = null;
+    invalidateSeoThemeCache();
+
     await logActivity(req.user?.id || null, 'BharatPe QR Linked', `Linked Real BharatPe Merchant account (${finalMerchantName}) for +91 ${cleanPhone}`, req.ip);
 
-    const newMap = await getSettingsMap();
+    const newMap = await getSettingsMap(true);
     res.json({
       success: true,
       message: 'Real BharatPe Merchant QR connected and activated successfully!',
@@ -8983,9 +9105,14 @@ router.post('/admin/bharatpe/unlink', requireAdmin, async (req: AuthRequest, res
       }
     }
 
+    cachedSettingsMap = null;
+    cachedSettingsTimestamp = 0;
+    cachedPublicSettingsJson = null;
+    invalidateSeoThemeCache();
+
     await logActivity(req.user?.id || null, 'BharatPe QR Unlinked', 'Unlinked BharatPe Merchant account', req.ip);
 
-    const newMap = await getSettingsMap();
+    const newMap = await getSettingsMap(true);
     res.json({
       success: true,
       message: 'BharatPe Merchant QR Unlinked successfully!',

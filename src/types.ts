@@ -72,6 +72,7 @@ export interface Order {
   remains: number;
   refillStatus: string; // 'none' | 'requested' | 'completed' | 'rejected'
   createdAt: string;
+  serviceId?: number;
   serviceName?: string;
   userEmail?: string;
   userName?: string | null;
