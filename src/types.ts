@@ -147,6 +147,16 @@ export interface Affiliate {
   createdAt: string;
 }
 
+export interface RewardTransaction {
+  id: number;
+  userId: number;
+  type: 'referral_commission' | 'points_earned' | 'points_redeemed' | 'cashback' | string;
+  amount: number;
+  points: number;
+  description: string;
+  createdAt: string;
+}
+
 export interface ActivityLog {
   id: number;
   action: string;

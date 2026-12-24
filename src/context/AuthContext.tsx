@@ -417,12 +417,13 @@ export const InnerAuthProvider: React.FC<{ children: React.ReactNode; clerkBridg
     }
 
     try {
+      const storedRefCode = typeof window !== 'undefined' ? (localStorage.getItem('youthsmm_ref_code') || '').trim() : '';
       const res = await fetch(getApiUrl('/api/auth/register'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ name, email, password, ...(storedRefCode ? { referralCode: storedRefCode } : {}) }),
       });
 
       const { data, errorText } = await parseResponseData(res);
@@ -433,6 +434,10 @@ export const InnerAuthProvider: React.FC<{ children: React.ReactNode; clerkBridg
 
       if (!data || !data.user) {
         throw new Error('Registration succeeded but received invalid profile data.');
+      }
+
+      if (storedRefCode && typeof window !== 'undefined') {
+        localStorage.removeItem('youthsmm_ref_code');
       }
 
       const authToken = data.token || `local-token-${email.toLowerCase().trim()}`;
@@ -513,12 +518,13 @@ export const InnerAuthProvider: React.FC<{ children: React.ReactNode; clerkBridg
     }
 
     try {
+      const storedRefCode = typeof window !== 'undefined' ? (localStorage.getItem('youthsmm_ref_code') || '').trim() : '';
       const res = await fetch(getApiUrl('/api/auth/google'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(authPayload),
+        body: JSON.stringify({ ...authPayload, ...(storedRefCode ? { referralCode: storedRefCode } : {}) }),
       });
 
       const { data, errorText } = await parseResponseData(res);
@@ -529,6 +535,10 @@ export const InnerAuthProvider: React.FC<{ children: React.ReactNode; clerkBridg
 
       if (!data || !data.user) {
         throw new Error('Google authentication succeeded but received invalid profile data.');
+      }
+
+      if (storedRefCode && typeof window !== 'undefined') {
+        localStorage.removeItem('youthsmm_ref_code');
       }
 
       const authToken = data.token || `local-token-${data.user?.email || 'google-user'}`;

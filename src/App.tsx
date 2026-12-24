@@ -65,6 +65,20 @@ if (typeof window !== 'undefined') {
         applyThemeVariables(parsedSettings.activeTheme);
       }
     }
+    const urlParams = new URLSearchParams(window.location.search);
+    const incomingRef = (urlParams.get('ref') || '').trim().toUpperCase().slice(0, 40);
+    if (incomingRef) {
+      localStorage.setItem('youthsmm_ref_code', incomingRef);
+      const visitKey = `youthsmm_ref_visited_${incomingRef}`;
+      if (!sessionStorage.getItem(visitKey)) {
+        sessionStorage.setItem(visitKey, '1');
+        fetch('/api/public/affiliate/visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: incomingRef }),
+        }).catch(() => {});
+      }
+    }
   } catch {
     // Public settings fallback stays safe
   }

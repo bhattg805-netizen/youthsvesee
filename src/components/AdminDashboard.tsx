@@ -62,6 +62,10 @@ import {
   Eye,
   Info,
   LayoutTemplate,
+  Bookmark,
+  BookmarkCheck,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { User, Category, Service, Order, Ticket as TicketType, Coupon, Announcement, ActivityLog, Appointment } from '../types.ts';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
@@ -602,6 +606,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('all');
 
+  // Admin Saved Links states
+  const [savedLinks, setSavedLinks] = useState<Array<{
+    id: string;
+    url: string;
+    label?: string;
+    orderId?: number | null;
+    userEmail?: string;
+    serviceName?: string;
+    providerName?: string;
+    providerOrderId?: string;
+    savedAt: string;
+  }>>([]);
+  const [savedLinksModalOpen, setSavedLinksModalOpen] = useState(false);
+  const [savedLinksSearch, setSavedLinksSearch] = useState('');
+  const [savingLinkUrl, setSavingLinkUrl] = useState<string | null>(null);
+  const [copiedLinkKey, setCopiedLinkKey] = useState<string | null>(null);
+  const [newSavedLinkUrl, setNewSavedLinkUrl] = useState('');
+  const [newSavedLinkLabel, setNewSavedLinkLabel] = useState('');
+  const [addingManualSavedLink, setAddingManualSavedLink] = useState(false);
+
+  // Admin Referral & Rewards Overview State
+  const [rewardsOverview, setRewardsOverview] = useState<{
+    stats: {
+      totalAffiliates: number;
+      totalReferrals: number;
+      totalVisits: number;
+      totalCommissionPaid: number;
+      totalCashbackPaid: number;
+      totalPointsEarned: number;
+      totalPointsRedeemed: number;
+    };
+    topAffiliates: Array<{
+      id: number;
+      userId: number;
+      email: string;
+      referralCode: string;
+      earnings: number;
+      visits: number;
+      referralsCount: number;
+    }>;
+  } | null>(null);
+  const [savingRewardsSettings, setSavingRewardsSettings] = useState(false);
+
   // Ticket reply states
   const [activeTicketId, setActiveTicketId] = useState<number | null>(null);
   const [ticketMessages, setTicketMessages] = useState<any[]>([]);
@@ -652,6 +699,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     popupNotificationPages: 'both',
     popupNotificationFrequency: 'once_per_session',
     popupNotificationRevision: '1',
+    referralCommissionEnabled: 'enabled',
+    referralCommissionPercent: '5',
+    rewardPointsEnabled: 'enabled',
+    rewardPointsPer100Order: '10',
+    rewardPointsPer100Deposit: '5',
+    rewardPointValueInr: '0.1',
+    rewardPointsMinRedeem: '100',
+    cashbackEnabled: 'enabled',
+    cashbackDepositPercent: '2',
+    cashbackOrderPercent: '1',
+    cashbackMinDeposit: '100',
     sidebarAddFundsBtnText: '+ Add funds',
     sidebarLevelNum: 'Level 3',
     sidebarLevelName: 'BRONZE',
@@ -3103,6 +3161,233 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     }
   };
 
+  // Admin Saved Links helpers
+  const safeHref = (rawUrl?: string) => {
+    const trimmed = String(rawUrl || '').trim();
+    if (!trimmed) return '#';
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+      return '#';
+    }
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  };
+
+  const fetchSavedLinks = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(getApiUrl('/api/admin/saved-links'), {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.links)) {
+          setSavedLinks(data.links);
+        }
+      }
+    } catch {
+      // Ignore transient fetch errors
+    }
+  };
+
+  useEffect(() => {
+    if (token && (activeTab === 'orders' || activeTab === 'stats' || savedLinksModalOpen)) {
+      fetchSavedLinks();
+    }
+  }, [token, activeTab, savedLinksModalOpen]);
+
+  const fetchRewardsOverview = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(getApiUrl('/api/admin/referrals-rewards'), {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setRewardsOverview(data);
+      }
+    } catch {
+      // Ignore transient error
+    }
+  };
+
+  useEffect(() => {
+    if (token && activeTab === 'settings') {
+      fetchRewardsOverview();
+    }
+  }, [token, activeTab]);
+
+  const handleSaveRewardsSettings = async () => {
+    if (!token) return;
+    setSavingRewardsSettings(true);
+    try {
+      const payload = {
+        referralCommissionEnabled: panelSettings.referralCommissionEnabled || 'enabled',
+        referralCommissionPercent: String(panelSettings.referralCommissionPercent ?? '5'),
+        rewardPointsEnabled: panelSettings.rewardPointsEnabled || 'enabled',
+        rewardPointsPer100Order: String(panelSettings.rewardPointsPer100Order ?? '10'),
+        rewardPointsPer100Deposit: String(panelSettings.rewardPointsPer100Deposit ?? '5'),
+        rewardPointValueInr: String(panelSettings.rewardPointValueInr ?? '0.1'),
+        rewardPointsMinRedeem: String(panelSettings.rewardPointsMinRedeem ?? '100'),
+        cashbackEnabled: panelSettings.cashbackEnabled || 'enabled',
+        cashbackDepositPercent: String(panelSettings.cashbackDepositPercent ?? '2'),
+        cashbackOrderPercent: String(panelSettings.cashbackOrderPercent ?? '1'),
+        cashbackMinDeposit: String(panelSettings.cashbackMinDeposit ?? '100'),
+      };
+      const res = await fetch(getApiUrl('/api/admin/settings'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        invalidatePublicSettingsClientCache();
+        try {
+          localStorage.setItem('youthsmm_settings_updated', String(Date.now()));
+        } catch {}
+        showSuccess('Referral & Rewards settings saved!');
+        fetchRewardsOverview();
+      } else {
+        showError(data.error || 'Failed to save referral & rewards settings.');
+      }
+    } catch (err: any) {
+      showError(err?.message || 'Network error saving referral & rewards settings.');
+    } finally {
+      setSavingRewardsSettings(false);
+    }
+  };
+
+  const findSavedLinkByUrl = (url?: string) => {
+    const target = String(url || '').trim().toLowerCase();
+    if (!target) return undefined;
+    return savedLinks.find((item) => item.url.trim().toLowerCase() === target);
+  };
+
+  const handleToggleSaveLink = async (payload: {
+    url?: string;
+    orderId?: number | null;
+    userEmail?: string;
+    serviceName?: string;
+    providerName?: string;
+    providerOrderId?: string;
+    label?: string;
+  }) => {
+    const cleanUrl = String(payload.url || '').trim();
+    if (!cleanUrl || !token) return;
+    setSavingLinkUrl(cleanUrl);
+    try {
+      const existing = findSavedLinkByUrl(cleanUrl);
+      if (existing) {
+        const res = await fetch(getApiUrl(`/api/admin/saved-links/${encodeURIComponent(existing.id)}`), {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          if (Array.isArray(data.links)) setSavedLinks(data.links);
+          showSuccess('Saved link removed.');
+        } else {
+          showError(data.error || 'Failed to remove saved link.');
+        }
+      } else {
+        const res = await fetch(getApiUrl('/api/admin/saved-links'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            url: cleanUrl,
+            label: payload.label,
+            orderId: payload.orderId ?? null,
+            userEmail: payload.userEmail,
+            serviceName: payload.serviceName,
+            providerName: payload.providerName,
+            providerOrderId: payload.providerOrderId,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          if (Array.isArray(data.links)) setSavedLinks(data.links);
+          showSuccess('Link saved successfully!');
+        } else {
+          showError(data.error || 'Failed to save link.');
+        }
+      }
+    } catch (err: any) {
+      showError(err?.message || 'Network error while saving link.');
+    } finally {
+      setSavingLinkUrl(null);
+    }
+  };
+
+  const handleAddManualSavedLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUrl = newSavedLinkUrl.trim();
+    if (!cleanUrl) {
+      showError('Please enter a link URL to save.');
+      return;
+    }
+    setAddingManualSavedLink(true);
+    try {
+      const res = await fetch(getApiUrl('/api/admin/saved-links'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          url: cleanUrl,
+          label: newSavedLinkLabel.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (Array.isArray(data.links)) setSavedLinks(data.links);
+        setNewSavedLinkUrl('');
+        setNewSavedLinkLabel('');
+        showSuccess('Link saved successfully!');
+      } else {
+        showError(data.error || 'Failed to save link.');
+      }
+    } catch (err: any) {
+      showError(err?.message || 'Network error while saving link.');
+    } finally {
+      setAddingManualSavedLink(false);
+    }
+  };
+
+  const handleDeleteSavedLink = async (id: string) => {
+    if (!token) return;
+    try {
+      const res = await fetch(getApiUrl(`/api/admin/saved-links/${encodeURIComponent(id)}`), {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (Array.isArray(data.links)) setSavedLinks(data.links);
+        showSuccess('Saved link removed.');
+      } else {
+        showError(data.error || 'Failed to delete saved link.');
+      }
+    } catch (err: any) {
+      showError(err?.message || 'Network error deleting saved link.');
+    }
+  };
+
+  const handleCopyLink = (url: string, key: string) => {
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedLinkKey(key);
+    setTimeout(() => {
+      setCopiedLinkKey((prev) => (prev === key ? null : prev));
+    }, 1500);
+  };
+
   // Auto-verify provider connection statuses when providers tab is active
   useEffect(() => {
     if (activeTab === 'providers' && providersList.length > 0) {
@@ -4469,17 +4754,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                 <td className="px-4 py-3 font-medium text-white max-w-[200px] truncate" title={order.serviceName}>
                                   {order.serviceName || `Service #${order.serviceId}`}
                                 </td>
-                                <td className="px-4 py-3 max-w-[180px] truncate">
-                                  <a
-                                    href={order.link}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="text-blue-400 hover:underline flex items-center gap-1"
-                                    title={order.link}
-                                  >
-                                    <span className="truncate">{order.link}</span>
-                                    <ExternalLink className="w-3 h-3 flex-shrink-0" />
-                                  </a>
+                                <td className="px-4 py-3 max-w-[210px]">
+                                  <div className="flex items-center gap-1.5">
+                                    <a
+                                      href={safeHref(order.link)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-blue-400 hover:underline flex items-center gap-1 min-w-0 flex-1"
+                                      title={order.link}
+                                    >
+                                      <span className="truncate">{order.link}</span>
+                                      <ExternalLink className="w-3 h-3 flex-shrink-0" />
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleSaveLink({
+                                        url: order.link,
+                                        orderId: order.id,
+                                        userEmail: order.userEmail,
+                                        serviceName: order.serviceName,
+                                        providerName: order.providerName,
+                                        providerOrderId: order.providerOrderId,
+                                      })}
+                                      disabled={savingLinkUrl === String(order.link || '').trim()}
+                                      title={findSavedLinkByUrl(order.link) ? 'Saved (Click to remove)' : 'Save Link'}
+                                      className={`p-1 rounded-md border transition-all shrink-0 cursor-pointer disabled:opacity-50 ${
+                                        findSavedLinkByUrl(order.link)
+                                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-400'
+                                          : 'bg-white/5 border-white/10 text-gray-400 hover:text-amber-300 hover:border-amber-500/30'
+                                      }`}
+                                    >
+                                      {findSavedLinkByUrl(order.link) ? <BookmarkCheck className="w-3 h-3" /> : <Bookmark className="w-3 h-3" />}
+                                    </button>
+                                  </div>
                                 </td>
                                 <td className="px-4 py-3 text-right font-mono text-gray-300 whitespace-nowrap">
                                   {Number(order.quantity).toLocaleString()}
@@ -4555,15 +4862,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   <h2 className="text-lg font-bold text-white">Full SMM Order Pipeline</h2>
                   <p className="text-xs text-gray-400 mt-1">Manage and sync SMM orders with custom pipeline state filters</p>
                 </div>
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-4 h-4 absolute left-3 top-3 text-gray-500" />
-                  <input
-                    type="text"
-                    placeholder="Search user, service or URL..."
-                    value={orderSearch}
-                    onChange={(e) => setOrderSearch(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-[#0b101f] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
-                  />
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setSavedLinksModalOpen(true)}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition-all cursor-pointer active:scale-95 ${
+                      savedLinks.length > 0
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                        : 'bg-[#0b101f] border-white/10 text-gray-300 hover:border-amber-500/30 hover:text-amber-300'
+                    }`}
+                  >
+                    <BookmarkCheck className="w-3.5 h-3.5" />
+                    <span>Saved Links</span>
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                      savedLinks.length > 0 ? 'bg-amber-500/25 text-amber-200' : 'bg-white/10 text-gray-400'
+                    }`}>
+                      {savedLinks.length}
+                    </span>
+                  </button>
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 absolute left-3 top-3 text-gray-500" />
+                    <input
+                      type="text"
+                      placeholder="Search user, service or URL..."
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      className="w-full pl-9 pr-4 py-2 text-xs rounded-xl bg-[#0b101f] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -4699,7 +5025,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[180px]">User</th>
                         <th className="px-3.5 py-3.5 min-w-[220px]">Service</th>
                         <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[160px]">Seller / API ID</th>
-                        <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[140px]">Link</th>
+                        <th className="px-3.5 py-3.5 whitespace-nowrap min-w-[210px]">Link</th>
                         <th className="px-3 py-3.5 text-center whitespace-nowrap w-20">Qty</th>
                         <th className="px-3 py-3.5 text-center whitespace-nowrap w-24">Start Count</th>
                         <th className="px-3 py-3.5 text-center whitespace-nowrap w-24">Remains</th>
@@ -4762,9 +5088,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                             </div>
                           </td>
                           <td className="px-3.5 py-3 whitespace-nowrap">
-                            <a href={ord.link} target="_blank" rel="noreferrer" className="text-blue-500 hover:underline max-w-[140px] truncate block font-mono text-[11px]" title={ord.link}>
-                              {ord.link}
-                            </a>
+                            {(() => {
+                              const isSaved = !!findSavedLinkByUrl(ord.link);
+                              const isSaving = savingLinkUrl === String(ord.link || '').trim();
+                              const copyKey = `ord_${ord.id}`;
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <a
+                                    href={safeHref(ord.link)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-blue-500 hover:underline max-w-[140px] truncate block font-mono text-[11px]"
+                                    title={ord.link}
+                                  >
+                                    {ord.link}
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleSaveLink({
+                                      url: ord.link,
+                                      orderId: ord.id,
+                                      userEmail: ord.userEmail,
+                                      serviceName: ord.serviceName,
+                                      providerName: ord.providerName,
+                                      providerOrderId: ord.providerOrderId,
+                                    })}
+                                    disabled={isSaving}
+                                    title={isSaved ? 'Saved — click to remove' : 'Save link'}
+                                    aria-label={isSaved ? 'Remove saved link' : 'Save link'}
+                                    className={`p-1 rounded-md border transition-all shrink-0 cursor-pointer disabled:opacity-50 ${
+                                      isSaved
+                                        ? 'bg-amber-500/20 border-amber-500/40 text-amber-400 hover:bg-amber-500/30'
+                                        : adminTheme === 'light'
+                                        ? 'bg-gray-100 border-gray-200 text-gray-500 hover:text-amber-600 hover:border-amber-400'
+                                        : 'bg-white/5 border-white/10 text-gray-400 hover:text-amber-300 hover:border-amber-500/35'
+                                    }`}
+                                  >
+                                    {isSaved ? <BookmarkCheck className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyLink(ord.link, copyKey)}
+                                    title={copiedLinkKey === copyKey ? 'Copied!' : 'Copy link'}
+                                    aria-label="Copy link"
+                                    className={`p-1 rounded-md border transition-all shrink-0 cursor-pointer ${
+                                      copiedLinkKey === copyKey
+                                        ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
+                                        : adminTheme === 'light'
+                                        ? 'bg-gray-100 border-gray-200 text-gray-500 hover:text-gray-800'
+                                        : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                                    }`}
+                                  >
+                                    {copiedLinkKey === copyKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                  </button>
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="px-3 py-3 text-center font-mono font-bold whitespace-nowrap">{ord.quantity}</td>
                           <td className={`px-3 py-3 text-center font-mono whitespace-nowrap ${adminTheme === 'light' ? 'text-gray-700' : 'text-gray-300'}`}>{ord.startCount}</td>
@@ -9741,6 +10120,248 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 </div>
               </div>
 
+              {/* Box 6B2: Referral Commission, Reward Points & Cashback Engine */}
+              <div className="glass-card p-6 rounded-2xl border border-emerald-500/20 space-y-6 lg:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 pb-3">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2 bg-emerald-500/10 text-emerald-400 rounded-lg">
+                      <Coins className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-bold text-white">Referral Commission, Reward Points &amp; Cashback System</h4>
+                      <p className="text-[11px] text-gray-400 mt-0.5">Configure live rates for Refer &amp; Earn commissions, Reward Points redemption, and automatic Cashback.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveRewardsSettings}
+                    disabled={savingRewardsSettings}
+                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingRewardsSettings ? 'Saving...' : 'Save Rewards Settings'}</span>
+                  </button>
+                </div>
+
+                {/* Live System Stats */}
+                {rewardsOverview?.stats && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-xl bg-[#0b101f] border border-white/10">
+                      <div className="text-[10px] uppercase font-bold text-gray-400">Total Referrals</div>
+                      <div className="text-lg font-black font-mono text-sky-400 mt-0.5">
+                        {rewardsOverview.stats.totalReferrals}
+                      </div>
+                      <div className="text-[10px] text-gray-500">
+                        {rewardsOverview.stats.totalAffiliates} affiliates · {rewardsOverview.stats.totalVisits} visits
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0b101f] border border-white/10">
+                      <div className="text-[10px] uppercase font-bold text-gray-400">Commission Paid</div>
+                      <div className="text-lg font-black font-mono text-purple-400 mt-0.5">
+                        ₹{rewardsOverview.stats.totalCommissionPaid.toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0b101f] border border-white/10">
+                      <div className="text-[10px] uppercase font-bold text-gray-400">Cashback Paid</div>
+                      <div className="text-lg font-black font-mono text-emerald-400 mt-0.5">
+                        ₹{rewardsOverview.stats.totalCashbackPaid.toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#0b101f] border border-white/10">
+                      <div className="text-[10px] uppercase font-bold text-gray-400">Reward Points</div>
+                      <div className="text-lg font-black font-mono text-amber-400 mt-0.5">
+                        {rewardsOverview.stats.totalPointsEarned.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] text-gray-500">
+                        {rewardsOverview.stats.totalPointsRedeemed.toLocaleString()} redeemed
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Controls Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {/* Referral Commission */}
+                  <div className="p-4 rounded-xl bg-[#0b101f] border border-white/10 space-y-3">
+                    <div className="text-xs font-bold text-purple-400 uppercase tracking-wide">Referral Commission</div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-400 mb-1">Status</label>
+                      <select
+                        value={panelSettings.referralCommissionEnabled || 'enabled'}
+                        onChange={e => setPanelSettings({ ...panelSettings, referralCommissionEnabled: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs cursor-pointer"
+                      >
+                        <option value="enabled">Enabled</option>
+                        <option value="disabled">Disabled</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-400 mb-1">Commission % on Deposit</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.5"
+                        value={panelSettings.referralCommissionPercent ?? '5'}
+                        onChange={e => setPanelSettings({ ...panelSettings, referralCommissionPercent: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Reward Points */}
+                  <div className="p-4 rounded-xl bg-[#0b101f] border border-white/10 space-y-3">
+                    <div className="text-xs font-bold text-amber-400 uppercase tracking-wide">Reward Points</div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-400 mb-1">Status</label>
+                      <select
+                        value={panelSettings.rewardPointsEnabled || 'enabled'}
+                        onChange={e => setPanelSettings({ ...panelSettings, rewardPointsEnabled: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs cursor-pointer"
+                      >
+                        <option value="enabled">Enabled</option>
+                        <option value="disabled">Disabled</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-gray-400 mb-1">Pts / ₹100 Order</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="1000"
+                          value={panelSettings.rewardPointsPer100Order ?? '10'}
+                          onChange={e => setPanelSettings({ ...panelSettings, rewardPointsPer100Order: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-gray-400 mb-1">Pts / ₹100 Deposit</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="1000"
+                          value={panelSettings.rewardPointsPer100Deposit ?? '5'}
+                          onChange={e => setPanelSettings({ ...panelSettings, rewardPointsPer100Deposit: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-gray-400 mb-1">₹ Value / Point</label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          max="100"
+                          step="0.01"
+                          value={panelSettings.rewardPointValueInr ?? '0.1'}
+                          onChange={e => setPanelSettings({ ...panelSettings, rewardPointValueInr: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-gray-400 mb-1">Min Pts Redeem</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100000"
+                          value={panelSettings.rewardPointsMinRedeem ?? '100'}
+                          onChange={e => setPanelSettings({ ...panelSettings, rewardPointsMinRedeem: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Cashback System */}
+                  <div className="p-4 rounded-xl bg-[#0b101f] border border-white/10 space-y-3">
+                    <div className="text-xs font-bold text-emerald-400 uppercase tracking-wide">Cashback System</div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-gray-400 mb-1">Status</label>
+                      <select
+                        value={panelSettings.cashbackEnabled || 'enabled'}
+                        onChange={e => setPanelSettings({ ...panelSettings, cashbackEnabled: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs cursor-pointer"
+                      >
+                        <option value="enabled">Enabled</option>
+                        <option value="disabled">Disabled</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-gray-400 mb-1">Deposit CB %</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="50"
+                          step="0.5"
+                          value={panelSettings.cashbackDepositPercent ?? '2'}
+                          onChange={e => setPanelSettings({ ...panelSettings, cashbackDepositPercent: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-gray-400 mb-1">Order CB %</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="50"
+                          step="0.5"
+                          value={panelSettings.cashbackOrderPercent ?? '1'}
+                          onChange={e => setPanelSettings({ ...panelSettings, cashbackOrderPercent: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-400 mb-1">Min Deposit for Cashback (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100000"
+                        value={panelSettings.cashbackMinDeposit ?? '100'}
+                        onChange={e => setPanelSettings({ ...panelSettings, cashbackMinDeposit: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Top Affiliates Leaderboard */}
+                {rewardsOverview?.topAffiliates && rewardsOverview.topAffiliates.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-bold text-gray-300">Top Affiliates</div>
+                    <div className="overflow-x-auto rounded-xl border border-white/10">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-[#0b101f] text-gray-400 uppercase text-[10px]">
+                          <tr>
+                            <th className="px-3 py-2">User</th>
+                            <th className="px-3 py-2">Code</th>
+                            <th className="px-3 py-2 text-center">Visits</th>
+                            <th className="px-3 py-2 text-center">Referrals</th>
+                            <th className="px-3 py-2 text-right">Earnings</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                          {rewardsOverview.topAffiliates.map((aff) => (
+                            <tr key={aff.id} className="hover:bg-white/5">
+                              <td className="px-3 py-2 text-gray-200 truncate max-w-[180px]">{aff.email}</td>
+                              <td className="px-3 py-2 font-mono text-amber-300">{aff.referralCode}</td>
+                              <td className="px-3 py-2 text-center font-mono text-gray-300">{aff.visits}</td>
+                              <td className="px-3 py-2 text-center font-mono text-sky-400">{aff.referralsCount}</td>
+                              <td className="px-3 py-2 text-right font-mono font-bold text-emerald-400">
+                                ₹{aff.earnings.toFixed(2)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Box 6C: Add Funds, QR Code & Bank Transfer Content */}
               <div className="glass-card p-6 rounded-2xl border border-white/5 space-y-6 lg:col-span-2">
                 <div className="flex items-center space-x-3 border-b border-white/5 pb-3">
@@ -10842,11 +11463,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         <span className="text-gray-400">Service:</span>
                         <span className="font-bold text-white text-right max-w-[320px] truncate">{selectedOrderDetails.order.serviceName}</span>
                       </div>
-                      <div className="flex justify-between items-center text-xs">
-                        <span className="text-gray-400">Target Link:</span>
-                        <a href={selectedOrderDetails.order.link} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline font-mono truncate max-w-[320px]">
-                          {selectedOrderDetails.order.link}
-                        </a>
+                      <div className="flex justify-between items-center gap-2 text-xs">
+                        <span className="text-gray-400 shrink-0">Target Link:</span>
+                        <div className="flex items-center gap-1.5 min-w-0 justify-end">
+                          <a href={safeHref(selectedOrderDetails.order.link)} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline font-mono truncate max-w-[240px]" title={selectedOrderDetails.order.link}>
+                            {selectedOrderDetails.order.link}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSaveLink({
+                              url: selectedOrderDetails.order.link,
+                              orderId: selectedOrderDetails.order.id,
+                              userEmail: selectedOrderDetails.order.userEmail,
+                              serviceName: selectedOrderDetails.order.serviceName,
+                              providerName: selectedOrderDetails.provider?.name || selectedOrderDetails.dispatchDetail?.providerName,
+                              providerOrderId: selectedOrderDetails.order.providerOrderId,
+                            })}
+                            disabled={savingLinkUrl === String(selectedOrderDetails.order.link || '').trim()}
+                            className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 transition-all shrink-0 cursor-pointer disabled:opacity-50 ${
+                              findSavedLinkByUrl(selectedOrderDetails.order.link)
+                                ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                                : 'bg-white/5 border-white/10 text-gray-300 hover:text-amber-300 hover:border-amber-500/35'
+                            }`}
+                          >
+                            {findSavedLinkByUrl(selectedOrderDetails.order.link) ? (
+                              <><BookmarkCheck className="w-3 h-3" /><span>Saved</span></>
+                            ) : (
+                              <><Bookmark className="w-3 h-3" /><span>Save</span></>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(selectedOrderDetails.order.link, `modal_${selectedOrderDetails.order.id}`)}
+                            title="Copy link"
+                            className="p-1 rounded-lg border border-white/10 bg-white/5 text-gray-300 hover:text-white transition-all shrink-0 cursor-pointer"
+                          >
+                            {copiedLinkKey === `modal_${selectedOrderDetails.order.id}` ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                          </button>
+                        </div>
                       </div>
                       <div className="grid grid-cols-3 gap-2 pt-1 border-t border-white/5 text-xs">
                         <div>
@@ -10982,6 +11636,191 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 >
                   Close
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Saved Links Manager Modal */}
+        {savedLinksModalOpen && (
+          <div className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+            <div className="bg-[#0f172a] border border-white/15 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+              <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                    <BookmarkCheck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                      Saved Links
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        {savedLinks.length}
+                      </span>
+                    </h3>
+                    <p className="text-[11px] text-gray-400">Bookmarked order links &amp; custom URLs saved privately for admins.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSavedLinksModalOpen(false)}
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  aria-label="Close saved links"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Quick manual save form */}
+              <form onSubmit={handleAddManualSavedLink} className="p-4 border-b border-white/10 bg-[#0b101f]/70 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <input
+                    type="text"
+                    value={newSavedLinkUrl}
+                    onChange={(e) => setNewSavedLinkUrl(e.target.value)}
+                    placeholder="Paste link URL (e.g. https://t.me/channel/123)"
+                    className="sm:col-span-6 px-3 py-2 text-xs rounded-xl bg-[#080d1a] border border-white/10 text-white placeholder-gray-500 font-mono focus:outline-none focus:border-amber-500"
+                  />
+                  <input
+                    type="text"
+                    value={newSavedLinkLabel}
+                    onChange={(e) => setNewSavedLinkLabel(e.target.value)}
+                    placeholder="Note / Label (optional)"
+                    className="sm:col-span-4 px-3 py-2 text-xs rounded-xl bg-[#080d1a] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={addingManualSavedLink || !newSavedLinkUrl.trim()}
+                    className="sm:col-span-2 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-xs flex items-center justify-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                    <span>{addingManualSavedLink ? 'Saving...' : 'Save'}</span>
+                  </button>
+                </div>
+
+                {savedLinks.length > 0 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-gray-500" />
+                    <input
+                      type="text"
+                      value={savedLinksSearch}
+                      onChange={(e) => setSavedLinksSearch(e.target.value)}
+                      placeholder="Filter saved links by URL, email, service, or order ID..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[#080d1a] border border-white/10 text-white placeholder-gray-500 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                )}
+              </form>
+
+              {/* Saved links list */}
+              <div className="p-4 overflow-y-auto flex-1 space-y-2.5">
+                {(() => {
+                  const q = savedLinksSearch.trim().toLowerCase();
+                  const filteredSaved = q
+                    ? savedLinks.filter((item) =>
+                        [item.url, item.label, item.userEmail, item.serviceName, item.providerName, item.providerOrderId, item.orderId ? `#${item.orderId}` : '']
+                          .filter(Boolean)
+                          .some((v) => String(v).toLowerCase().includes(q))
+                      )
+                    : savedLinks;
+
+                  if (filteredSaved.length === 0) {
+                    return (
+                      <div className="py-12 text-center text-gray-400 space-y-2">
+                        <Bookmark className="w-8 h-8 mx-auto text-gray-600" />
+                        <p className="text-xs font-semibold">
+                          {savedLinks.length === 0 ? 'No saved links yet.' : 'No saved links match your search.'}
+                        </p>
+                        <p className="text-[11px] text-gray-500">
+                          Click the bookmark icon next to any order link, or paste a URL above to save it.
+                        </p>
+                      </div>
+                    );
+                  }
+
+                  return filteredSaved.map((item) => {
+                    const copyKey = `saved_${item.id}`;
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-xl bg-[#080d1a] border border-white/10 hover:border-amber-500/30 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            {item.orderId ? (
+                              <span className="px-1.5 py-0.5 rounded bg-white/10 text-gray-200 font-mono text-[10px] font-bold">
+                                #{item.orderId}
+                              </span>
+                            ) : null}
+                            {item.providerName ? (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 text-[10px] font-semibold">
+                                {item.providerName}
+                              </span>
+                            ) : null}
+                            {item.providerOrderId ? (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono text-[10px]">
+                                ID: {item.providerOrderId}
+                              </span>
+                            ) : null}
+                            {item.label ? (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 text-[10px] font-semibold">
+                                {item.label}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <a
+                            href={safeHref(item.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-blue-400 hover:underline font-mono text-xs break-all block"
+                          >
+                            {item.url}
+                          </a>
+
+                          <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-400">
+                            {item.userEmail && <span className="truncate max-w-[200px]">{item.userEmail}</span>}
+                            {item.serviceName && <span className="truncate max-w-[260px] text-gray-300">{item.serviceName}</span>}
+                            <span className="text-[10px] text-gray-500">
+                              {new Date(item.savedAt).toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyLink(item.url, copyKey)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                              copiedLinkKey === copyKey
+                                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                                : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:bg-white/10'
+                            }`}
+                          >
+                            {copiedLinkKey === copyKey ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            <span>{copiedLinkKey === copyKey ? 'Copied' : 'Copy'}</span>
+                          </button>
+                          <a
+                            href={safeHref(item.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="p-1.5 rounded-lg border border-white/10 bg-white/5 text-blue-400 hover:bg-blue-500/15 hover:border-blue-500/30 transition-all"
+                            title="Open link"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSavedLink(item.id)}
+                            className="p-1.5 rounded-lg border border-white/10 bg-white/5 text-gray-400 hover:text-red-400 hover:bg-red-500/15 hover:border-red-500/30 transition-all cursor-pointer"
+                            title="Remove saved link"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
           </div>

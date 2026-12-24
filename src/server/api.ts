@@ -24,6 +24,8 @@ import {
   settings,
   blogs,
   appointments,
+  userRewards,
+  rewardTransactions,
 } from '../db/schema';
 import { getSupabaseServer, syncPaymentToSupabase, syncUserBalanceToSupabase } from './supabase';
 import { invalidateSeoThemeCache } from './seoHtml';
@@ -141,6 +143,12 @@ router.post('/auth/register', async (req, res) => {
 
     await logActivity(newUser.id, 'Register Local Account', `Registered local account ${normalizedEmail}`, req.ip || (req.headers['x-forwarded-for'] as string) || '127.0.0.1');
 
+    // Link referral code if provided on registration
+    const incomingRef = req.body?.referralCode || req.body?.ref;
+    if (incomingRef) {
+      linkReferralOnSignup(newUser.id, String(incomingRef)).catch(() => {});
+    }
+
     const token = `local-token-${normalizedEmail}`;
     res.cookie('auth_token', token, {
       httpOnly: true,
@@ -225,6 +233,10 @@ router.post('/auth/clerk-sync', async (req, res) => {
         })
         .returning();
       dbUser = newUser;
+      const incomingRef = req.body?.referralCode || req.body?.ref;
+      if (incomingRef) {
+        linkReferralOnSignup(newUser.id, String(incomingRef)).catch(() => {});
+      }
     }
 
     const authToken = clerkSessionToken || `clerk-user-${uid}:${normalizedEmail}:${encodeURIComponent(displayName)}`;
@@ -908,6 +920,10 @@ router.post('/auth/google', async (req, res) => {
         lastIp: clientIp,
       }).returning();
       userObj = newUser;
+      const incomingRef = req.body?.referralCode || req.body?.ref;
+      if (incomingRef) {
+        linkReferralOnSignup(newUser.id, String(incomingRef)).catch(() => {});
+      }
     }
 
     await logActivity(userObj.id, 'Google Login', `Logged in with Google (${normalizedEmail})`, clientIp);
@@ -1112,6 +1128,19 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   popupNotificationPages: 'both',
   popupNotificationFrequency: 'once_per_session',
   popupNotificationRevision: '1',
+
+  // Referral & Rewards System Defaults
+  referralCommissionEnabled: 'enabled',
+  referralCommissionPercent: '5',
+  rewardPointsEnabled: 'enabled',
+  rewardPointsPer100Order: '10',
+  rewardPointsPer100Deposit: '5',
+  rewardPointValueInr: '0.1',
+  rewardPointsMinRedeem: '100',
+  cashbackEnabled: 'enabled',
+  cashbackDepositPercent: '2',
+  cashbackOrderPercent: '1',
+  cashbackMinDeposit: '100',
 
   // 1. All UPI Payments (BharatPe / Multi-UPI Default)
   allUpiStatus: 'enabled',
@@ -3578,7 +3607,7 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
       });
     }
 
-    const newWalletBalance = Math.max(0, Math.round((currentWalletBalance - finalOrderAmount) * 10000) / 10000);
+    let newWalletBalance = Math.max(0, Math.round((currentWalletBalance - finalOrderAmount) * 10000) / 10000);
 
     await db
       .update(users)
@@ -3599,6 +3628,17 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
     });
 
     logActivity(req.user.id, 'Place Order', `Ordered service ID: ${s.id} for charge: ₹${finalOrderAmount.toFixed(4)}`, req.ip).catch(() => {});
+
+    // Process order reward points & cashback (non-blocking for order dispatch, best-effort)
+    let orderRewardInfo: { cashbackCredited: number; pointsEarned: number; newBalance?: number } | null = null;
+    try {
+      orderRewardInfo = await processOrderRewards(req.user.id, finalOrderAmount, createdOrder.id);
+      if (orderRewardInfo?.newBalance !== undefined) {
+        newWalletBalance = orderRewardInfo.newBalance;
+      }
+    } catch (rewardErr) {
+      console.warn('[REWARDS] Order reward error:', rewardErr);
+    }
 
     // Immediately dispatch order directly to upstream SMM API provider
     let providerInfo: any = null;
@@ -5199,8 +5239,18 @@ router.post('/user/add-funds-bharatpe', requireAuth, async (req: AuthRequest, re
     }
 
     const userTarget = await db.select().from(users).where(eq(users.id, req.user.id)).limit(1);
-    const newBal = (userTarget[0]?.balance || 0) + finalCredit;
+    let newBal = (userTarget[0]?.balance || 0) + finalCredit;
     await db.update(users).set({ balance: newBal }).where(eq(users.id, req.user.id));
+
+    let depositRewards: any = null;
+    try {
+      depositRewards = await processDepositRewards(req.user.id, finalCredit, `bharatpe:${cleanUtr}`, methodLabel);
+      if (depositRewards?.newBalance !== undefined) {
+        newBal = depositRewards.newBalance;
+      }
+    } catch (rewardErr) {
+      console.warn('[REWARDS] BharatPe deposit reward error:', rewardErr);
+    }
 
     try {
       await syncPaymentToSupabase({
@@ -5221,6 +5271,10 @@ router.post('/user/add-funds-bharatpe', requireAuth, async (req: AuthRequest, re
       message: 'Payment Verified ✓ Funds Added Successfully',
       transactionId: cleanUtr,
       newBalance: newBal,
+      rewards: depositRewards ? {
+        cashbackCredited: depositRewards.cashbackCredited,
+        pointsEarned: depositRewards.pointsEarned,
+      } : undefined,
     });
   } catch (error: any) {
     console.error('Add funds verification error:', error);
@@ -5402,6 +5456,15 @@ async function creditCryptoTransactionOnce(params: {
   });
 
   if (txResult.creditedNow) {
+    const depAmount = Number(txResult.updatedRecord.fiatAmount) || 0;
+    if (depAmount > 0) {
+      processDepositRewards(
+        txResult.updatedRecord.userId,
+        depAmount,
+        `crypto:${txResult.updatedRecord.orderId}`,
+        `Crypto Payment (${txResult.updatedRecord.cryptoCurrency})`
+      ).catch((e) => console.warn('[REWARDS] Crypto deposit reward error:', e));
+    }
     try {
       const methodLabel = `Crypto Payment (${txResult.updatedRecord.cryptoCurrency} - ${txResult.updatedRecord.network})`;
       if (txResult.newBalance !== undefined) {
@@ -5951,6 +6014,15 @@ async function creditPaytmTransactionOnce(params: {
   });
 
   if (txResult.creditedNow) {
+    const depAmount = Number(txResult.updatedRecord.amount) || 0;
+    if (depAmount > 0) {
+      processDepositRewards(
+        txResult.updatedRecord.userId,
+        depAmount,
+        `paytm:${txResult.updatedRecord.orderId}`,
+        'Paytm Payment Gateway'
+      ).catch((e) => console.warn('[REWARDS] Paytm deposit reward error:', e));
+    }
     try {
       const methodLabel = txResult.updatedRecord.paymentMode
         ? `Paytm Gateway (${txResult.updatedRecord.paymentMode})`
@@ -6432,33 +6504,557 @@ router.get('/admin/paytm/transactions', requireAdmin, async (req: AuthRequest, r
   }
 });
 
-// Affiliate: Get Stats / Create program
+// ==========================================
+// REFERRAL, REWARD POINTS & CASHBACK SYSTEM
+// ==========================================
+
+function clampNum(val: any, fallback: number, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+async function getRewardsConfig() {
+  const map = await getSettingsMap();
+  return {
+    referralCommissionEnabled: map.referralCommissionEnabled !== 'disabled',
+    referralCommissionPercent: clampNum(map.referralCommissionPercent, 5, 0, 50),
+    rewardPointsEnabled: map.rewardPointsEnabled !== 'disabled',
+    rewardPointsPer100Order: clampNum(map.rewardPointsPer100Order, 10, 0, 1000),
+    rewardPointsPer100Deposit: clampNum(map.rewardPointsPer100Deposit, 5, 0, 1000),
+    rewardPointValueInr: clampNum(map.rewardPointValueInr, 0.1, 0.01, 100),
+    rewardPointsMinRedeem: Math.round(clampNum(map.rewardPointsMinRedeem, 100, 1, 100000)),
+    cashbackEnabled: map.cashbackEnabled !== 'disabled',
+    cashbackDepositPercent: clampNum(map.cashbackDepositPercent, 2, 0, 50),
+    cashbackOrderPercent: clampNum(map.cashbackOrderPercent, 1, 0, 50),
+    cashbackMinDeposit: clampNum(map.cashbackMinDeposit, 100, 0, 100000),
+  };
+}
+
+function maskEmailForReferral(email?: string | null): string {
+  if (!email || !email.includes('@')) return 'Member';
+  const [local, domain] = email.split('@');
+  if (local.length <= 2) return `${local[0] || '*'}***@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+async function ensureAffiliateProfile(userId: number) {
+  const existing = await db.select().from(affiliates).where(eq(affiliates.userId, userId)).limit(1);
+  if (existing.length > 0) return existing[0];
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  const refCode = `REF-${userId}${suffix}`;
+  try {
+    const inserted = await db
+      .insert(affiliates)
+      .values({ userId, referralCode: refCode })
+      .returning();
+    return inserted[0];
+  } catch {
+    const retry = await db.select().from(affiliates).where(eq(affiliates.userId, userId)).limit(1);
+    if (retry.length > 0) return retry[0];
+    const fallbackCode = `REF-${userId}${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const inserted = await db.insert(affiliates).values({ userId, referralCode: fallbackCode }).returning();
+    return inserted[0];
+  }
+}
+
+async function ensureUserRewardsRow(userId: number) {
+  const existing = await db.select().from(userRewards).where(eq(userRewards.userId, userId)).limit(1);
+  if (existing.length > 0) return existing[0];
+  try {
+    const inserted = await db.insert(userRewards).values({
+      userId,
+      rewardPoints: 0,
+      totalPointsEarned: 0,
+      totalPointsRedeemed: 0,
+      totalCashbackEarned: 0,
+    }).returning();
+    return inserted[0];
+  } catch {
+    const retry = await db.select().from(userRewards).where(eq(userRewards.userId, userId)).limit(1);
+    return retry[0];
+  }
+}
+
+async function linkReferralOnSignup(newUserId: number, rawRefCode?: string) {
+  const code = String(rawRefCode || '').trim().toUpperCase().slice(0, 40);
+  if (!code) return false;
+
+  // Check if user already has a referrer
+  const alreadyLinked = await db
+    .select()
+    .from(referrals)
+    .where(eq(referrals.referredUserId, newUserId))
+    .limit(1);
+  if (alreadyLinked.length > 0) return false;
+
+  let partnerRows = await db
+    .select()
+    .from(affiliates)
+    .where(eq(affiliates.referralCode, code))
+    .limit(1);
+
+  // Support legacy numeric ?ref=<userId> links too
+  if (partnerRows.length === 0 && /^\d+$/.test(code)) {
+    const referrerUid = parseInt(code, 10);
+    if (referrerUid > 0 && referrerUid !== newUserId) {
+      const targetUser = await db.select().from(users).where(eq(users.id, referrerUid)).limit(1);
+      if (targetUser.length > 0) {
+        const created = await ensureAffiliateProfile(referrerUid);
+        partnerRows = created ? [created] : [];
+      }
+    }
+  }
+
+  if (partnerRows.length === 0) return false;
+  const partner = partnerRows[0];
+  if (partner.userId === newUserId) return false; // Prevent self-referral
+
+  await db.insert(referrals).values({
+    affiliateId: partner.id,
+    referredUserId: newUserId,
+  });
+  return true;
+}
+
+async function recordRewardTxOnce(entry: {
+  userId: number;
+  type: string;
+  amount: number;
+  points: number;
+  referenceKey: string;
+  description: string;
+}): Promise<boolean> {
+  const existing = await db
+    .select()
+    .from(rewardTransactions)
+    .where(eq(rewardTransactions.referenceKey, entry.referenceKey))
+    .limit(1);
+  if (existing.length > 0) return false;
+  try {
+    await db.insert(rewardTransactions).values(entry);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function processDepositRewards(
+  userId: number,
+  depositAmount: number,
+  referenceKey: string,
+  sourceLabel: string
+): Promise<{ commissionCredited: number; cashbackCredited: number; pointsEarned: number; newBalance?: number }> {
+  const result = { commissionCredited: 0, cashbackCredited: 0, pointsEarned: 0, newBalance: undefined as number | undefined };
+  if (!Number.isFinite(depositAmount) || depositAmount <= 0) return result;
+
+  const cfg = await getRewardsConfig();
+
+  // 1. Referral Commission to referrer
+  if (cfg.referralCommissionEnabled && cfg.referralCommissionPercent > 0) {
+    const commAmount = Math.round(((depositAmount * cfg.referralCommissionPercent) / 100) * 100) / 100;
+    if (commAmount >= 0.01) {
+      const refRows = await db
+        .select()
+        .from(referrals)
+        .where(eq(referrals.referredUserId, userId))
+        .limit(1);
+      if (refRows.length > 0) {
+        const affRows = await db
+          .select()
+          .from(affiliates)
+          .where(eq(affiliates.id, refRows[0].affiliateId))
+          .limit(1);
+        if (affRows.length > 0 && affRows[0].userId !== userId) {
+          const aff = affRows[0];
+          const inserted = await recordRewardTxOnce({
+            userId: aff.userId,
+            type: 'referral_commission',
+            amount: commAmount,
+            points: 0,
+            referenceKey: `ref_comm:${referenceKey}`,
+            description: `${cfg.referralCommissionPercent}% referral commission on ₹${depositAmount.toFixed(2)} deposit`,
+          });
+          if (inserted) {
+            const [refUser] = await db.select().from(users).where(eq(users.id, aff.userId)).limit(1);
+            const updatedRefBal = Math.round(((refUser?.balance || 0) + commAmount) * 10000) / 10000;
+            await db.update(users).set({ balance: updatedRefBal }).where(eq(users.id, aff.userId));
+            await db
+              .update(affiliates)
+              .set({ earnings: Math.round(((aff.earnings || 0) + commAmount) * 10000) / 10000 })
+              .where(eq(affiliates.id, aff.id));
+            result.commissionCredited = commAmount;
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Deposit Cashback to depositing user
+  if (cfg.cashbackEnabled && cfg.cashbackDepositPercent > 0 && depositAmount >= cfg.cashbackMinDeposit) {
+    const cashbackAmt = Math.round(((depositAmount * cfg.cashbackDepositPercent) / 100) * 100) / 100;
+    if (cashbackAmt >= 0.01) {
+      const inserted = await recordRewardTxOnce({
+        userId,
+        type: 'cashback',
+        amount: cashbackAmt,
+        points: 0,
+        referenceKey: `dep_cb:${referenceKey}`,
+        description: `${cfg.cashbackDepositPercent}% deposit cashback (${sourceLabel})`,
+      });
+      if (inserted) {
+        const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+        const nextBal = Math.round(((u?.balance || 0) + cashbackAmt) * 10000) / 10000;
+        await db.update(users).set({ balance: nextBal }).where(eq(users.id, userId));
+        const rew = await ensureUserRewardsRow(userId);
+        await db
+          .update(userRewards)
+          .set({
+            totalCashbackEarned: Math.round(((rew?.totalCashbackEarned || 0) + cashbackAmt) * 10000) / 10000,
+            updatedAt: new Date(),
+          })
+          .where(eq(userRewards.userId, userId));
+        result.cashbackCredited = cashbackAmt;
+        result.newBalance = nextBal;
+      }
+    }
+  }
+
+  // 3. Deposit Reward Points to depositing user
+  if (cfg.rewardPointsEnabled && cfg.rewardPointsPer100Deposit > 0) {
+    const pts = Math.floor((depositAmount / 100) * cfg.rewardPointsPer100Deposit);
+    if (pts > 0) {
+      const inserted = await recordRewardTxOnce({
+        userId,
+        type: 'points_earned',
+        amount: 0,
+        points: pts,
+        referenceKey: `dep_pts:${referenceKey}`,
+        description: `Earned ${pts} pts on ₹${depositAmount.toFixed(2)} deposit`,
+      });
+      if (inserted) {
+        const rew = await ensureUserRewardsRow(userId);
+        await db
+          .update(userRewards)
+          .set({
+            rewardPoints: (rew?.rewardPoints || 0) + pts,
+            totalPointsEarned: (rew?.totalPointsEarned || 0) + pts,
+            updatedAt: new Date(),
+          })
+          .where(eq(userRewards.userId, userId));
+        result.pointsEarned = pts;
+      }
+    }
+  }
+
+  return result;
+}
+
+async function processOrderRewards(
+  userId: number,
+  orderAmount: number,
+  orderId: number
+): Promise<{ cashbackCredited: number; pointsEarned: number; newBalance?: number }> {
+  const result = { cashbackCredited: 0, pointsEarned: 0, newBalance: undefined as number | undefined };
+  if (!Number.isFinite(orderAmount) || orderAmount <= 0) return result;
+
+  const cfg = await getRewardsConfig();
+
+  // 1. Order Cashback
+  if (cfg.cashbackEnabled && cfg.cashbackOrderPercent > 0) {
+    const cashbackAmt = Math.round(((orderAmount * cfg.cashbackOrderPercent) / 100) * 10000) / 10000;
+    if (cashbackAmt >= 0.01) {
+      const inserted = await recordRewardTxOnce({
+        userId,
+        type: 'cashback',
+        amount: cashbackAmt,
+        points: 0,
+        referenceKey: `ord_cb:${orderId}`,
+        description: `${cfg.cashbackOrderPercent}% order cashback on Order #${orderId}`,
+      });
+      if (inserted) {
+        const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+        const nextBal = Math.round(((u?.balance || 0) + cashbackAmt) * 10000) / 10000;
+        await db.update(users).set({ balance: nextBal }).where(eq(users.id, userId));
+        const rew = await ensureUserRewardsRow(userId);
+        await db
+          .update(userRewards)
+          .set({
+            totalCashbackEarned: Math.round(((rew?.totalCashbackEarned || 0) + cashbackAmt) * 10000) / 10000,
+            updatedAt: new Date(),
+          })
+          .where(eq(userRewards.userId, userId));
+        result.cashbackCredited = cashbackAmt;
+        result.newBalance = nextBal;
+      }
+    }
+  }
+
+  // 2. Order Reward Points
+  if (cfg.rewardPointsEnabled && cfg.rewardPointsPer100Order > 0) {
+    const pts = Math.floor((orderAmount / 100) * cfg.rewardPointsPer100Order);
+    if (pts > 0) {
+      const inserted = await recordRewardTxOnce({
+        userId,
+        type: 'points_earned',
+        amount: 0,
+        points: pts,
+        referenceKey: `ord_pts:${orderId}`,
+        description: `Earned ${pts} pts on Order #${orderId}`,
+      });
+      if (inserted) {
+        const rew = await ensureUserRewardsRow(userId);
+        await db
+          .update(userRewards)
+          .set({
+            rewardPoints: (rew?.rewardPoints || 0) + pts,
+            totalPointsEarned: (rew?.totalPointsEarned || 0) + pts,
+            updatedAt: new Date(),
+          })
+          .where(eq(userRewards.userId, userId));
+        result.pointsEarned = pts;
+      }
+    }
+  }
+
+  return result;
+}
+
+// Public: Track referral link visit
+router.post('/public/affiliate/visit', async (req, res) => {
+  try {
+    const rawCode = String(req.body?.code || req.body?.referralCode || '').trim().toUpperCase().slice(0, 40);
+    if (!rawCode) return res.json({ success: false });
+
+    let partnerRows = await db
+      .select()
+      .from(affiliates)
+      .where(eq(affiliates.referralCode, rawCode))
+      .limit(1);
+
+    if (partnerRows.length === 0 && /^\d+$/.test(rawCode)) {
+      const uid = parseInt(rawCode, 10);
+      if (uid > 0) {
+        const userRows = await db.select().from(users).where(eq(users.id, uid)).limit(1);
+        if (userRows.length > 0) {
+          const p = await ensureAffiliateProfile(uid);
+          partnerRows = p ? [p] : [];
+        }
+      }
+    }
+
+    if (partnerRows.length > 0) {
+      const partner = partnerRows[0];
+      await db
+        .update(affiliates)
+        .set({ visits: (partner.visits || 0) + 1 })
+        .where(eq(affiliates.id, partner.id));
+    }
+
+    res.json({ success: true });
+  } catch {
+    res.json({ success: false });
+  }
+});
+
+// Affiliate & Rewards: Get Full User Summary
 router.get('/user/affiliate', requireAuth, async (req: AuthRequest, res) => {
   try {
     if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
 
-    let partner = await db
-      .select()
-      .from(affiliates)
-      .where(eq(affiliates.userId, req.user.id))
-      .limit(1);
+    const [partner, rew, cfg] = await Promise.all([
+      ensureAffiliateProfile(req.user.id),
+      ensureUserRewardsRow(req.user.id),
+      getRewardsConfig(),
+    ]);
 
-    if (partner.length === 0) {
-      // Auto-create affiliate profile
-      const refCode = 'REF-' + Math.floor(Math.random() * 10000);
-      const inserted = await db
-        .insert(affiliates)
-        .values({
-          userId: req.user.id,
-          referralCode: refCode,
-        })
-        .returning();
-      partner = [inserted[0]];
+    const refRows = await db
+      .select({
+        id: referrals.id,
+        referredUserId: referrals.referredUserId,
+        createdAt: referrals.createdAt,
+        email: users.email,
+      })
+      .from(referrals)
+      .leftJoin(users, eq(referrals.referredUserId, users.id))
+      .where(eq(referrals.affiliateId, partner.id))
+      .orderBy(desc(referrals.createdAt))
+      .limit(50);
+
+    const txRows = await db
+      .select()
+      .from(rewardTransactions)
+      .where(eq(rewardTransactions.userId, req.user.id))
+      .orderBy(desc(rewardTransactions.createdAt))
+      .limit(50);
+
+    const rewardPoints = Number(rew?.rewardPoints || 0);
+    const totalPointsEarned = Number(rew?.totalPointsEarned || 0);
+    const totalPointsRedeemed = Number(rew?.totalPointsRedeemed || 0);
+    const totalCashbackEarned = Number(rew?.totalCashbackEarned || 0);
+    const pointsValueInr = Math.round(rewardPoints * cfg.rewardPointValueInr * 100) / 100;
+
+    res.json({
+      ...partner,
+      config: cfg,
+      stats: {
+        totalReferrals: refRows.length,
+        referralEarnings: Number(partner.earnings || 0),
+        visits: Number(partner.visits || 0),
+        rewardPoints,
+        totalPointsEarned,
+        totalPointsRedeemed,
+        totalCashbackEarned,
+        pointsValueInr,
+      },
+      referredUsers: refRows.map((r) => ({
+        id: r.id,
+        email: maskEmailForReferral(r.email),
+        joinedAt: r.createdAt,
+      })),
+      transactions: txRows,
+    });
+  } catch (error) {
+    console.error('Failed to retrieve affiliate & rewards summary:', error);
+    res.status(500).json({ error: 'Failed to retrieve referral & rewards details.' });
+  }
+});
+
+// User: Redeem Reward Points for Wallet Balance
+const userRedeemLocks = new Set<number>();
+router.post('/user/rewards/redeem', requireAuth, async (req: AuthRequest, res) => {
+  if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+  const userId = req.user.id;
+  if (userRedeemLocks.has(userId)) {
+    return res.status(429).json({ error: 'Please wait, another redemption is in progress.' });
+  }
+
+  userRedeemLocks.add(userId);
+  try {
+    const cfg = await getRewardsConfig();
+    if (!cfg.rewardPointsEnabled) {
+      return res.status(400).json({ error: 'Reward points redemption is currently disabled.' });
     }
 
-    res.json(partner[0]);
+    const requestedPoints = Math.floor(Number(req.body?.points));
+    if (!Number.isFinite(requestedPoints) || requestedPoints <= 0) {
+      return res.status(400).json({ error: 'Please enter a valid number of points to redeem.' });
+    }
+    if (requestedPoints < cfg.rewardPointsMinRedeem) {
+      return res.status(400).json({ error: `Minimum ${cfg.rewardPointsMinRedeem} points required to redeem.` });
+    }
+
+    const rew = await ensureUserRewardsRow(userId);
+    const currentPoints = Number(rew?.rewardPoints || 0);
+    if (requestedPoints > currentPoints) {
+      return res.status(400).json({ error: `Insufficient points. You have ${currentPoints} points available.` });
+    }
+
+    const creditAmount = Math.round(requestedPoints * cfg.rewardPointValueInr * 100) / 100;
+    if (creditAmount <= 0) {
+      return res.status(400).json({ error: 'Redemption value must be greater than ₹0.00.' });
+    }
+
+    const remainingPoints = currentPoints - requestedPoints;
+    await db
+      .update(userRewards)
+      .set({
+        rewardPoints: remainingPoints,
+        totalPointsRedeemed: (rew?.totalPointsRedeemed || 0) + requestedPoints,
+        updatedAt: new Date(),
+      })
+      .where(eq(userRewards.userId, userId));
+
+    const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+    const nextBalance = Math.round(((u?.balance || 0) + creditAmount) * 10000) / 10000;
+    await db.update(users).set({ balance: nextBalance }).where(eq(users.id, userId));
+
+    await db.insert(rewardTransactions).values({
+      userId,
+      type: 'points_redeemed',
+      amount: creditAmount,
+      points: -requestedPoints,
+      referenceKey: `redeem:${userId}:${Date.now()}:${crypto.randomBytes(3).toString('hex')}`,
+      description: `Redeemed ${requestedPoints} points for ₹${creditAmount.toFixed(2)} wallet balance`,
+    });
+
+    logActivity(userId, 'Redeem Reward Points', `Redeemed ${requestedPoints} points for ₹${creditAmount.toFixed(2)}`, req.ip).catch(() => {});
+
+    res.json({
+      success: true,
+      message: `Converted ${requestedPoints} points into ₹${creditAmount.toFixed(2)} wallet balance!`,
+      redeemedPoints: requestedPoints,
+      creditedAmount: creditAmount,
+      rewardPoints: remainingPoints,
+      newBalance: nextBalance,
+    });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to retrieve affiliate details.' });
+    console.error('Redeem points error:', error);
+    res.status(500).json({ error: 'Failed to redeem reward points.' });
+  } finally {
+    userRedeemLocks.delete(userId);
+  }
+});
+
+// Admin: Get Referral & Rewards Overview
+router.get('/admin/referrals-rewards', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const [affRows, refRows, rewRows, txRows, userRows] = await Promise.all([
+      db.select().from(affiliates),
+      db.select().from(referrals),
+      db.select().from(userRewards),
+      db.select().from(rewardTransactions).orderBy(desc(rewardTransactions.createdAt)).limit(40),
+      db.select({ id: users.id, email: users.email, name: users.name }).from(users),
+    ]);
+
+    const userMap = new Map<number, { email: string; name: string | null }>();
+    for (const u of userRows) {
+      userMap.set(u.id, { email: u.email, name: u.name });
+    }
+
+    const refCountByAff = new Map<number, number>();
+    for (const r of refRows) {
+      refCountByAff.set(r.affiliateId, (refCountByAff.get(r.affiliateId) || 0) + 1);
+    }
+
+    const totalCommissionPaid = affRows.reduce((acc, a) => acc + Number(a.earnings || 0), 0);
+    const totalVisits = affRows.reduce((acc, a) => acc + Number(a.visits || 0), 0);
+    const totalCashbackPaid = rewRows.reduce((acc, r) => acc + Number(r.totalCashbackEarned || 0), 0);
+    const totalPointsEarned = rewRows.reduce((acc, r) => acc + Number(r.totalPointsEarned || 0), 0);
+    const totalPointsRedeemed = rewRows.reduce((acc, r) => acc + Number(r.totalPointsRedeemed || 0), 0);
+
+    const topAffiliates = affRows
+      .map((a) => ({
+        id: a.id,
+        userId: a.userId,
+        email: userMap.get(a.userId)?.email || `User #${a.userId}`,
+        referralCode: a.referralCode,
+        earnings: Number(a.earnings || 0),
+        visits: Number(a.visits || 0),
+        referralsCount: refCountByAff.get(a.id) || 0,
+      }))
+      .sort((a, b) => b.earnings - a.earnings || b.referralsCount - a.referralsCount)
+      .slice(0, 15);
+
+    res.json({
+      stats: {
+        totalAffiliates: affRows.length,
+        totalReferrals: refRows.length,
+        totalVisits,
+        totalCommissionPaid: Math.round(totalCommissionPaid * 100) / 100,
+        totalCashbackPaid: Math.round(totalCashbackPaid * 100) / 100,
+        totalPointsEarned,
+        totalPointsRedeemed,
+      },
+      topAffiliates,
+      recentTransactions: txRows.map((t) => ({
+        ...t,
+        userEmail: userMap.get(t.userId)?.email || `User #${t.userId}`,
+      })),
+    });
+  } catch (error) {
+    console.error('Admin referrals-rewards error:', error);
+    res.status(500).json({ error: 'Failed to retrieve referral & rewards overview.' });
   }
 });
 
@@ -8877,6 +9473,7 @@ router.get(['/public-settings', '/public/settings', '/settings/public'], async (
       'cryptomusApiKey',
       'paytmMerchantKey',
       'paytmWebhookSecret',
+      'adminSavedLinks',
     ];
     for (const [key, val] of Object.entries(map)) {
       if (!privateKeys.includes(key)) {
@@ -8929,6 +9526,143 @@ router.post('/admin/settings', requireAdmin, async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('Failed to update settings:', error);
     res.status(500).json({ error: 'Failed to update settings.' });
+  }
+});
+
+// Admin: Saved Links helpers & endpoints (stored privately in settings table)
+interface AdminSavedLinkItem {
+  id: string;
+  url: string;
+  label?: string;
+  orderId?: number | null;
+  userEmail?: string;
+  serviceName?: string;
+  providerName?: string;
+  providerOrderId?: string;
+  savedAt: string;
+}
+
+const MAX_ADMIN_SAVED_LINKS = 500;
+
+function normalizeSavedLinkUrl(raw: string): string {
+  return String(raw || '').trim();
+}
+
+function isSafeSavedLinkUrl(raw: string): boolean {
+  const trimmed = normalizeSavedLinkUrl(raw);
+  if (!trimmed || trimmed.length > 2048) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+    return false;
+  }
+  return true;
+}
+
+async function readAdminSavedLinks(): Promise<AdminSavedLinkItem[]> {
+  const map = await getSettingsMap();
+  const raw = map['adminSavedLinks'];
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item: any) => item && typeof item.id === 'string' && typeof item.url === 'string');
+  } catch {
+    return [];
+  }
+}
+
+async function writeAdminSavedLinks(links: AdminSavedLinkItem[]): Promise<void> {
+  const serialized = JSON.stringify(links.slice(0, MAX_ADMIN_SAVED_LINKS));
+  const existing = await db.select().from(settings).where(eq(settings.key, 'adminSavedLinks')).limit(1);
+  if (existing.length > 0) {
+    await db.update(settings).set({ value: serialized, updatedAt: new Date() }).where(eq(settings.key, 'adminSavedLinks'));
+  } else {
+    await db.insert(settings).values({ key: 'adminSavedLinks', value: serialized });
+  }
+  cachedSettingsMap = null;
+  cachedSettingsTimestamp = 0;
+  cachedPublicSettingsJson = null;
+}
+
+router.get('/admin/saved-links', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const links = await readAdminSavedLinks();
+    res.json({ links });
+  } catch (error) {
+    console.error('Failed to get admin saved links:', error);
+    res.status(500).json({ error: 'Failed to retrieve saved links.' });
+  }
+});
+
+router.post('/admin/saved-links', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const { url, label, orderId, userEmail, serviceName, providerName, providerOrderId } = req.body || {};
+    const cleanUrl = normalizeSavedLinkUrl(url);
+    if (!isSafeSavedLinkUrl(cleanUrl)) {
+      return res.status(400).json({ error: 'Please provide a valid link URL.' });
+    }
+
+    const links = await readAdminSavedLinks();
+    const keyLower = cleanUrl.toLowerCase();
+    const existingIdx = links.findIndex((item) => item.url.trim().toLowerCase() === keyLower);
+    const nowIso = new Date().toISOString();
+
+    const cleanLabel = typeof label === 'string' ? label.trim().slice(0, 120) : undefined;
+    const cleanOrderId = orderId !== undefined && orderId !== null && Number.isFinite(Number(orderId)) ? Number(orderId) : null;
+
+    let savedItem: AdminSavedLinkItem;
+    if (existingIdx >= 0) {
+      savedItem = {
+        ...links[existingIdx],
+        url: cleanUrl,
+        label: cleanLabel !== undefined ? cleanLabel : links[existingIdx].label,
+        orderId: cleanOrderId !== null ? cleanOrderId : links[existingIdx].orderId,
+        userEmail: typeof userEmail === 'string' && userEmail.trim() ? userEmail.trim().slice(0, 180) : links[existingIdx].userEmail,
+        serviceName: typeof serviceName === 'string' && serviceName.trim() ? serviceName.trim().slice(0, 240) : links[existingIdx].serviceName,
+        providerName: typeof providerName === 'string' && providerName.trim() ? providerName.trim().slice(0, 120) : links[existingIdx].providerName,
+        providerOrderId: typeof providerOrderId === 'string' && providerOrderId.trim() ? providerOrderId.trim().slice(0, 120) : links[existingIdx].providerOrderId,
+        savedAt: nowIso,
+      };
+      links.splice(existingIdx, 1);
+      links.unshift(savedItem);
+    } else {
+      savedItem = {
+        id: `lnk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        url: cleanUrl,
+        ...(cleanLabel ? { label: cleanLabel } : {}),
+        ...(cleanOrderId !== null ? { orderId: cleanOrderId } : {}),
+        ...(typeof userEmail === 'string' && userEmail.trim() ? { userEmail: userEmail.trim().slice(0, 180) } : {}),
+        ...(typeof serviceName === 'string' && serviceName.trim() ? { serviceName: serviceName.trim().slice(0, 240) } : {}),
+        ...(typeof providerName === 'string' && providerName.trim() ? { providerName: providerName.trim().slice(0, 120) } : {}),
+        ...(typeof providerOrderId === 'string' && providerOrderId.trim() ? { providerOrderId: providerOrderId.trim().slice(0, 120) } : {}),
+        savedAt: nowIso,
+      };
+      links.unshift(savedItem);
+    }
+
+    await writeAdminSavedLinks(links);
+    res.json({ success: true, item: savedItem, links: links.slice(0, MAX_ADMIN_SAVED_LINKS) });
+  } catch (error) {
+    console.error('Failed to save admin link:', error);
+    res.status(500).json({ error: 'Failed to save link.' });
+  }
+});
+
+router.delete('/admin/saved-links/:id', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ error: 'Invalid link ID.' });
+    }
+    const links = await readAdminSavedLinks();
+    const filtered = links.filter((item) => item.id !== id);
+    if (filtered.length !== links.length) {
+      await writeAdminSavedLinks(filtered);
+    }
+    res.json({ success: true, links: filtered });
+  } catch (error) {
+    console.error('Failed to delete admin saved link:', error);
+    res.status(500).json({ error: 'Failed to delete saved link.' });
   }
 });
 

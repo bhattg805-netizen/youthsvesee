@@ -445,4 +445,44 @@ export const appointmentsRelations = relations(appointments, ({ one }) => ({
   }),
 }));
 
+// 20. User Rewards Balance Table (Reward Points & Cashback Totals)
+export const userRewards = pgTable('user_rewards', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  rewardPoints: integer('reward_points').default(0).notNull(),
+  totalPointsEarned: integer('total_points_earned').default(0).notNull(),
+  totalPointsRedeemed: integer('total_points_redeemed').default(0).notNull(),
+  totalCashbackEarned: doublePrecision('total_cashback_earned').default(0.0).notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
 
+// 21. Reward Transactions Ledger (Referral Commissions, Points & Cashback)
+export const rewardTransactions = pgTable('reward_transactions', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  type: text('type').notNull(), // 'referral_commission' | 'points_earned' | 'points_redeemed' | 'cashback'
+  amount: doublePrecision('amount').default(0.0).notNull(),
+  points: integer('points').default(0).notNull(),
+  referenceKey: text('reference_key').unique(),
+  description: text('description').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const userRewardsRelations = relations(userRewards, ({ one }) => ({
+  user: one(users, {
+    fields: [userRewards.userId],
+    references: [users.id],
+  }),
+}));
+
+export const rewardTransactionsRelations = relations(rewardTransactions, ({ one }) => ({
+  user: one(users, {
+    fields: [rewardTransactions.userId],
+    references: [users.id],
+  }),
+}));

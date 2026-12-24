@@ -138,6 +138,8 @@ export const memoryStore: Record<string, any[]> = {
   favoriteServices: [],
   childPanels: [],
   refillRequests: [],
+  userRewards: [],
+  rewardTransactions: [],
 };
 
 function normalizeMemoryTableName(rawTable: string): string {
@@ -150,6 +152,8 @@ function normalizeMemoryTableName(rawTable: string): string {
     refill_requests: 'refillRequests',
     crypto_transactions: 'cryptoTransactions',
     paytm_transactions: 'paytmTransactions',
+    user_rewards: 'userRewards',
+    reward_transactions: 'rewardTransactions',
   };
   return map[clean] || clean;
 }
@@ -1110,6 +1114,10 @@ export async function ensureSchemaReady(rawQueryFn: (sql: string) => Promise<any
       `CREATE TABLE IF NOT EXISTS crypto_transactions (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, payment_id INTEGER REFERENCES payments(id) ON DELETE SET NULL, order_id TEXT NOT NULL UNIQUE, provider TEXT NOT NULL, provider_payment_id TEXT UNIQUE, fiat_amount DOUBLE PRECISION NOT NULL, fiat_currency TEXT NOT NULL DEFAULT 'INR', usd_amount DOUBLE PRECISION NOT NULL, crypto_amount DOUBLE PRECISION, crypto_currency TEXT NOT NULL DEFAULT 'USDT', network TEXT NOT NULL, pay_address TEXT, payment_url TEXT, qr_code_data TEXT, tx_hash TEXT, status TEXT NOT NULL DEFAULT 'pending', credited INTEGER NOT NULL DEFAULT 0, expires_at TIMESTAMP, last_webhook_payload TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`,
       `CREATE TABLE IF NOT EXISTS paytm_transactions (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, payment_id INTEGER REFERENCES payments(id) ON DELETE SET NULL, order_id TEXT NOT NULL UNIQUE, mid TEXT NOT NULL, amount DOUBLE PRECISION NOT NULL, currency TEXT NOT NULL DEFAULT 'INR', txn_token TEXT, paytm_txn_id TEXT, bank_txn_id TEXT, payment_mode TEXT, payment_url TEXT, qr_code_data TEXT, status TEXT NOT NULL DEFAULT 'pending', resp_code TEXT, resp_msg TEXT, credited INTEGER NOT NULL DEFAULT 0, expires_at TIMESTAMP, last_webhook_payload TEXT, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`,
       `CREATE TABLE IF NOT EXISTS settings (id SERIAL PRIMARY KEY, key TEXT NOT NULL UNIQUE, value TEXT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW())`,
+      `CREATE TABLE IF NOT EXISTS affiliates (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, referral_code TEXT NOT NULL UNIQUE, earnings DOUBLE PRECISION NOT NULL DEFAULT 0.0, visits INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL DEFAULT NOW())`,
+      `CREATE TABLE IF NOT EXISTS referrals (id SERIAL PRIMARY KEY, affiliate_id INTEGER NOT NULL REFERENCES affiliates(id) ON DELETE CASCADE, referred_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TIMESTAMP NOT NULL DEFAULT NOW())`,
+      `CREATE TABLE IF NOT EXISTS user_rewards (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE, reward_points INTEGER NOT NULL DEFAULT 0, total_points_earned INTEGER NOT NULL DEFAULT 0, total_points_redeemed INTEGER NOT NULL DEFAULT 0, total_cashback_earned DOUBLE PRECISION NOT NULL DEFAULT 0.0, updated_at TIMESTAMP NOT NULL DEFAULT NOW())`,
+      `CREATE TABLE IF NOT EXISTS reward_transactions (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, type TEXT NOT NULL, amount DOUBLE PRECISION NOT NULL DEFAULT 0.0, points INTEGER NOT NULL DEFAULT 0, reference_key TEXT UNIQUE, description TEXT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT NOW())`,
       `CREATE INDEX IF NOT EXISTS idx_users_email ON users (email)`,
       `CREATE INDEX IF NOT EXISTS idx_users_uid ON users (uid)`,
       `CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders (user_id, created_at DESC)`,
@@ -1118,6 +1126,9 @@ export async function ensureSchemaReady(rawQueryFn: (sql: string) => Promise<any
       `CREATE INDEX IF NOT EXISTS idx_services_status_sort ON services (status, sort_order, id)`,
       `CREATE INDEX IF NOT EXISTS idx_categories_status_sort ON categories (status, sort_order, id)`,
       `CREATE INDEX IF NOT EXISTS idx_favorite_services_user ON favorite_services (user_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_referrals_affiliate ON referrals (affiliate_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_referrals_referred_user ON referrals (referred_user_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_reward_tx_user_created ON reward_transactions (user_id, created_at DESC)`,
     ];
 
     try {

@@ -65,6 +65,7 @@ import {
 import { User, Category, Service, Order, Ticket as TicketType, Payment, Announcement, DashboardBanner } from '../types.ts';
 import { ChristmasLights } from './ChristmasLights.tsx';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
+import { ReferralRewardsTab, ReferralRewardsData } from './ReferralRewardsTab.tsx';
 import { getCategoryIcon } from '../lib/icons.tsx';
 import { ServiceCategoryIcon } from './ServiceCategoryIcon.tsx';
 import { normalizeWebsiteThemeId } from '../lib/theme.ts';
@@ -606,7 +607,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [affiliateCode, setAffiliateCode] = useState({ referralCode: '', earnings: 0, visits: 0 });
+  const [affiliateCode, setAffiliateCode] = useState<ReferralRewardsData>({ referralCode: '', earnings: 0, visits: 0 });
 
   // Public Settings Fetch & Real-Time Sync
   useEffect(() => {
@@ -1670,7 +1671,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     { id: 'api-docs', label: 'Api', icon: FileCode, iconBg: 'bg-red-600 text-white' },
     { id: 'refill-history', label: 'Refill History', icon: RotateCcw, iconBg: 'bg-amber-500 text-white' },
     { id: 'child-panels', label: 'Child Panels', icon: Globe, iconBg: 'bg-teal-500 text-white' },
-    { id: 'affiliate', label: 'Affiliates', icon: Users, iconBg: 'bg-purple-500 text-white' },
+    { id: 'affiliate', label: 'Refer & Rewards', icon: Gift, iconBg: 'bg-purple-500 text-white' },
     { id: 'blogs', label: 'Blogs & News', icon: BookOpen, iconBg: 'bg-pink-500 text-white' },
     { id: 'faq', label: 'FAQ', icon: HelpCircle, iconBg: 'bg-blue-500 text-white' },
     { id: 'contact-us', label: 'Support Channels', icon: Phone, iconBg: 'bg-emerald-600 text-white' },
@@ -4423,43 +4424,27 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           )}
 
           {/* ========================================================================= */}
-          {/* TAB 8: AFFILIATE / REFER & EARN */}
+          {/* TAB 8: REFERRAL & REWARDS SYSTEM */}
           {/* ========================================================================= */}
           {activeTab === 'affiliate' && (
-            <div className={`${isDarkMode ? 'bg-[#1C1C1C] border-[#292929] text-white shadow-xl shadow-black/40' : 'bg-white border-gray-200/90 text-gray-900 shadow-xs'} rounded-3xl p-4 sm:p-8 border max-w-3xl space-y-6`}>
-              <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-full bg-[#FF3030] text-white flex items-center justify-center shadow-md shadow-red-950/40 shrink-0">
-                  <Users className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className={`text-lg sm:text-xl font-black ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>{publicSettings.affiliateTitle || 'Affiliate Referral Program'}</h2>
-                  <p className="text-xs text-gray-400">{publicSettings.affiliateSubtitle || 'Earn 5% lifetime commission on every deposit by referred users'}</p>
-                </div>
-              </div>
-
-              <div className={`p-4 sm:p-5 rounded-3xl border space-y-3 ${isDarkMode ? 'bg-[#141414] border-[#282828]' : 'bg-purple-50 border-purple-200'}`}>
-                <div className={`text-xs font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-[#FF4D4D]' : 'text-purple-900'}`}>Your Referral Link</div>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3">
-                  <input
-                    type="text"
-                    readOnly
-                    value={`${window.location.origin}/?ref=${user.id || 15}`}
-                    className={`flex-1 min-w-0 px-4 py-2.5 rounded-2xl font-mono text-xs font-bold ${
-                      isDarkMode ? 'bg-[#101010] border-[#262626] text-white' : 'bg-white border-purple-300 text-gray-900'
-                    } border`}
-                  />
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(`${window.location.origin}/?ref=${user.id || 15}`);
-                      showSuccess('Referral link copied!');
-                    }}
-                    className="px-4 py-2.5 rounded-2xl bg-[#FF3030] hover:bg-[#E02424] text-white font-black text-xs uppercase tracking-wider shadow-md shadow-red-950/40 cursor-pointer transition-all shrink-0"
-                  >
-                    Copy Link
-                  </button>
-                </div>
-              </div>
-            </div>
+            <ReferralRewardsTab
+              data={affiliateCode}
+              userId={user.id}
+              token={token}
+              isDarkMode={isDarkMode}
+              publicSettings={publicSettings}
+              formatAmount={formatAmount}
+              onRefresh={async () => {
+                const res = await fetch('/api/user/affiliate', {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                if (res.ok) setAffiliateCode(await safeJson(res));
+              }}
+              onRefreshProfile={onRefreshProfile}
+              onGoToAddFunds={() => setActiveTab('add-funds')}
+              showSuccess={showSuccess}
+              showError={showError}
+            />
           )}
 
           {/* ========================================================================= */}
