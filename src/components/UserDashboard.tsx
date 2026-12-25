@@ -61,11 +61,13 @@ import {
   Layers,
   Key,
   Crown,
+  Activity,
 } from 'lucide-react';
 import { User, Category, Service, Order, Ticket as TicketType, Payment, Announcement, DashboardBanner } from '../types.ts';
 import { ChristmasLights } from './ChristmasLights.tsx';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
 import { ReferralRewardsTab, ReferralRewardsData } from './ReferralRewardsTab.tsx';
+import { LiveOrderTrackingModal, LiveTrackPayload } from './LiveOrderTrackingModal.tsx';
 import { getCategoryIcon } from '../lib/icons.tsx';
 import { ServiceCategoryIcon } from './ServiceCategoryIcon.tsx';
 import { normalizeWebsiteThemeId } from '../lib/theme.ts';
@@ -610,6 +612,36 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [copied, setCopied] = useState(false);
   const [affiliateCode, setAffiliateCode] = useState<ReferralRewardsData>({ referralCode: '', earnings: 0, visits: 0 });
   const [liveLevelData, setLiveLevelData] = useState<UserLevelSummary | null>(null);
+  const [trackingOrderId, setTrackingOrderId] = useState<number | null>(null);
+  const [quickTrackInput, setQuickTrackInput] = useState('');
+
+  const handleLiveOrderUpdated = useCallback((updated: LiveTrackPayload) => {
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === updated.id
+          ? {
+              ...o,
+              status: updated.status,
+              remains: updated.remains,
+              startCount: updated.startCount,
+              refillStatus: updated.refillStatus,
+            }
+          : o
+      )
+    );
+  }, []);
+
+  const handleQuickTrackSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = quickTrackInput.replace(/\D/g, '');
+    const parsed = Number(cleaned);
+    if (!cleaned || !Number.isFinite(parsed) || parsed <= 0) {
+      setErrorMsg('Please enter a valid Order ID to track.');
+      return;
+    }
+    setErrorMsg('');
+    setTrackingOrderId(parsed);
+  };
 
   const fetchLevelSummary = useCallback(async () => {
     if (!token) return;
@@ -2636,7 +2668,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                           <span className="text-[10px] text-gray-400 uppercase tracking-wider block">Tracker</span>
                           <button
                             type="button"
-                            onClick={() => setActiveTab('orders')}
+                            onClick={() => setTrackingOrderId(placedOrderConfirmation.id)}
                             className="text-emerald-400 hover:text-emerald-300 font-bold underline cursor-pointer text-xs"
                           >
                             Track Live →
@@ -3538,19 +3570,48 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 }`}>
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div>
-                      <div className="flex items-center space-x-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <div className="w-8 h-8 rounded-xl bg-[#FF3030]/15 text-[#FF3030] flex items-center justify-center font-bold">
                           <Package className="w-4 h-4" />
                         </div>
                         <h2 className="text-lg sm:text-xl font-black tracking-tight">Order History & Live Delivery Tracker</h2>
+                        {(orderCounts.pending + orderCounts.processing) > 0 && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                            <span>LIVE · {orderCounts.pending + orderCounts.processing} Active</span>
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-gray-400 mt-1">
                         Track live completion speed, delivery progress percentage, start count & remaining quantity
                       </p>
                     </div>
 
-                    {/* Actions: Refresh & Batch Copy */}
+                    {/* Actions: Quick Track, Refresh & Batch Copy */}
                     <div className="flex flex-wrap items-center gap-2">
+                      <form onSubmit={handleQuickTrackSubmit} className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={quickTrackInput}
+                          onChange={(e) => setQuickTrackInput(e.target.value)}
+                          placeholder="Order #ID"
+                          aria-label="Enter Order ID for live tracking"
+                          className={`w-28 sm:w-32 px-3 py-2 rounded-xl border text-xs font-mono outline-none transition-all ${
+                            isDarkMode
+                              ? 'bg-[#141414] border-[#282828] text-white placeholder-gray-500 focus:border-emerald-500/60'
+                              : 'bg-gray-50 border-gray-200 text-gray-900 placeholder-gray-400 focus:border-emerald-500'
+                          }`}
+                        />
+                        <button
+                          type="submit"
+                          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs"
+                        >
+                          <Activity className="w-3.5 h-3.5" />
+                          <span>Track Live</span>
+                        </button>
+                      </form>
+
                       {selectedOrderIds.length > 0 && (
                         <button
                           onClick={() => {
@@ -3861,6 +3922,28 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             >
                               <span className={isDarkMode ? 'text-gray-400' : 'text-gray-500'}>#</span>
                               <span>{copiedOrderId === ord.id ? 'Copied!' : 'Copy ID'}</span>
+                            </button>
+
+                            {/* Live Order Tracking Button */}
+                            <button
+                              type="button"
+                              onClick={() => setTrackingOrderId(ord.id)}
+                              className={`px-3 py-1.5 rounded-lg font-sans text-xs font-bold flex items-center space-x-1.5 transition-all border cursor-pointer shadow-xs active:scale-95 ${
+                                ord.normStatus === 'pending' || ord.normStatus === 'processing'
+                                  ? isDarkMode
+                                    ? 'bg-emerald-950/70 hover:bg-emerald-900/80 border-emerald-500/50 text-emerald-300'
+                                    : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-700'
+                                  : isDarkMode
+                                  ? 'bg-[#141414] hover:bg-[#222222] text-gray-200 hover:text-white border-[#2A2A2A]'
+                                  : 'bg-gray-100 hover:bg-gray-200 text-gray-800 hover:text-gray-900 border-gray-200/90'
+                              }`}
+                            >
+                              {(ord.normStatus === 'pending' || ord.normStatus === 'processing') ? (
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                              ) : (
+                                <Activity className="w-3.5 h-3.5 text-emerald-500" />
+                              )}
+                              <span>Track Live</span>
                             </button>
 
                             {/* Copy Details Button */}
@@ -5475,6 +5558,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           />
         </Suspense>
       )}
+      {/* Live Order Tracking Modal */}
+      <LiveOrderTrackingModal
+        orderId={trackingOrderId}
+        token={token}
+        isDarkMode={isDarkMode}
+        formatAmount={formatAmount}
+        onClose={() => setTrackingOrderId(null)}
+        onOrderUpdated={handleLiveOrderUpdated}
+        showSuccess={showSuccess}
+      />
     </div>
   );
 };

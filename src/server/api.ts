@@ -4067,6 +4067,237 @@ router.post('/user/orders/sync', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+// User: Live Single-Order Tracking (with owner verification & throttled provider sync)
+const singleOrderTrackSyncMap = new Map<number, number>();
+router.get('/user/orders/:id/track', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+
+    const requestedNum = parseInt(String(req.params.id || '').replace(/^#/, ''), 10);
+    if (!Number.isFinite(requestedNum) || requestedNum <= 0) {
+      return res.status(400).json({ error: 'Please enter a valid Order ID.' });
+    }
+
+    const offset = await getOrderIdOffset();
+    const candidateRawId = offset > 0 ? requestedNum - offset : requestedNum;
+
+    let rows = await db
+      .select({
+        id: orders.id,
+        link: orders.link,
+        quantity: orders.quantity,
+        charge: orders.charge,
+        status: orders.status,
+        startCount: orders.startCount,
+        remains: orders.remains,
+        refillStatus: orders.refillStatus,
+        createdAt: orders.createdAt,
+        serviceId: orders.serviceId,
+        serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
+        providerOrderId: orders.providerOrderId,
+        providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name}, 'Automated Delivery')`,
+      })
+      .from(orders)
+      .leftJoin(services, eq(orders.serviceId, services.id))
+      .leftJoin(providers, eq(services.providerId, providers.id))
+      .where(and(eq(orders.id, candidateRawId), eq(orders.userId, req.user.id)))
+      .limit(1);
+
+    // Fallback: allow raw DB ID lookup when offset is enabled
+    if (rows.length === 0 && offset > 0 && candidateRawId !== requestedNum) {
+      rows = await db
+        .select({
+          id: orders.id,
+          link: orders.link,
+          quantity: orders.quantity,
+          charge: orders.charge,
+          status: orders.status,
+          startCount: orders.startCount,
+          remains: orders.remains,
+          refillStatus: orders.refillStatus,
+          createdAt: orders.createdAt,
+          serviceId: orders.serviceId,
+          serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
+          providerOrderId: orders.providerOrderId,
+          providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name}, 'Automated Delivery')`,
+        })
+        .from(orders)
+        .leftJoin(services, eq(orders.serviceId, services.id))
+        .leftJoin(providers, eq(services.providerId, providers.id))
+        .where(and(eq(orders.id, requestedNum), eq(orders.userId, req.user.id)))
+        .limit(1);
+    }
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: `Order #${requestedNum} not found in your account.` });
+    }
+
+    let orderRow = rows[0];
+    const normStatusBefore = String(orderRow.status || 'pending').toLowerCase();
+    const isTerminalBefore = ['completed', 'complete', 'cancelled', 'canceled', 'refunded', 'partial'].includes(normStatusBefore);
+    const hasLiveProviderId =
+      !!orderRow.providerOrderId &&
+      !orderRow.providerOrderId.startsWith('FAILED:') &&
+      !orderRow.providerOrderId.startsWith('QUEUED:');
+
+    // Trigger throttled upstream sync for active orders (max once every 5s per order)
+    if (!isTerminalBefore && hasLiveProviderId) {
+      const lastSync = singleOrderTrackSyncMap.get(orderRow.id) || 0;
+      if (Date.now() - lastSync > 5000) {
+        singleOrderTrackSyncMap.set(orderRow.id, Date.now());
+        try {
+          await syncProviderOrders([orderRow.id]);
+          const refreshed = await db
+            .select({
+              id: orders.id,
+              link: orders.link,
+              quantity: orders.quantity,
+              charge: orders.charge,
+              status: orders.status,
+              startCount: orders.startCount,
+              remains: orders.remains,
+              refillStatus: orders.refillStatus,
+              createdAt: orders.createdAt,
+              serviceId: orders.serviceId,
+              serviceName: sql<string>`COALESCE(NULLIF(${orders.serviceName}, ''), ${services.name}, CASE WHEN ${orders.serviceId} IS NOT NULL THEN 'Service #' || ${orders.serviceId} ELSE 'Deleted Service' END)`,
+              providerOrderId: orders.providerOrderId,
+              providerName: sql<string>`COALESCE(NULLIF(${orders.providerName}, ''), ${providers.name}, 'Automated Delivery')`,
+            })
+            .from(orders)
+            .leftJoin(services, eq(orders.serviceId, services.id))
+            .leftJoin(providers, eq(services.providerId, providers.id))
+            .where(and(eq(orders.id, orderRow.id), eq(orders.userId, req.user.id)))
+            .limit(1);
+          if (refreshed.length > 0) orderRow = refreshed[0];
+        } catch {
+          // Keep last known DB snapshot if provider is temporarily unreachable
+        }
+      }
+    }
+
+    const st = String(orderRow.status || 'pending').toLowerCase();
+    const isCompleted = st === 'completed' || st === 'complete';
+    const isCancelled = st === 'cancelled' || st === 'canceled' || st === 'refunded';
+    const isPartial = st === 'partial';
+    const isProcessing = st === 'processing' || st === 'inprogress' || st === 'in_progress' || st === 'in progress';
+
+    const quantity = Math.max(0, Number(orderRow.quantity) || 0);
+    const remainsRaw = Math.max(0, Number(orderRow.remains) || 0);
+    const remains = isCompleted ? 0 : Math.min(quantity, remainsRaw);
+    const delivered = isCompleted ? quantity : Math.max(0, quantity - remains);
+    const startCount = Math.max(0, Number(orderRow.startCount) || 0);
+    const currentCount = startCount + delivered;
+    const progressPercent = isCompleted
+      ? 100
+      : isCancelled
+      ? 0
+      : quantity > 0
+      ? Math.min(99, Math.max(0, Math.round((delivered / quantity) * 100)))
+      : 0;
+
+    const createdMs = orderRow.createdAt ? new Date(orderRow.createdAt).getTime() : Date.now();
+    const elapsedSeconds = Math.max(1, Math.floor((Date.now() - createdMs) / 1000));
+    const avgSpeedPerMin = delivered > 0 ? Math.round((delivered / elapsedSeconds) * 60) : 0;
+
+    let etaText = 'Waiting to start';
+    if (isCompleted) {
+      etaText = 'Delivered';
+    } else if (isCancelled) {
+      etaText = st === 'refunded' ? 'Refunded to Wallet' : 'Cancelled';
+    } else if (isPartial) {
+      etaText = 'Partially Completed';
+    } else if (remains > 0 && avgSpeedPerMin > 0) {
+      const minsLeft = Math.max(1, Math.ceil(remains / avgSpeedPerMin));
+      etaText = minsLeft >= 60 ? `~${Math.floor(minsLeft / 60)}h ${minsLeft % 60}m left` : `~${minsLeft} min left`;
+    } else if (orderRow.providerOrderId?.startsWith('QUEUED:')) {
+      etaText = 'Queued for delivery';
+    } else if (orderRow.providerOrderId?.startsWith('FAILED:')) {
+      etaText = 'Retry scheduled';
+    } else if (isProcessing) {
+      etaText = 'Actively delivering';
+    }
+
+    const timeline = [
+      {
+        key: 'placed',
+        title: 'Order Placed',
+        detail: `Confirmed for ${quantity.toLocaleString()} qty`,
+        status: 'done',
+      },
+      {
+        key: 'dispatched',
+        title: 'Sent to Server',
+        detail: orderRow.providerOrderId?.startsWith('FAILED:')
+          ? 'Temporarily delayed — retrying automatically'
+          : orderRow.providerOrderId?.startsWith('QUEUED:')
+          ? 'Queued in delivery pipeline'
+          : orderRow.providerOrderId
+          ? 'Active on delivery server'
+          : 'Preparing to dispatch',
+        status: orderRow.providerOrderId?.startsWith('FAILED:')
+          ? 'error'
+          : orderRow.providerOrderId && !orderRow.providerOrderId.startsWith('QUEUED:')
+          ? 'done'
+          : 'active',
+      },
+      {
+        key: 'delivering',
+        title: 'Live Delivery Progress',
+        detail: isCompleted
+          ? `${quantity.toLocaleString()} / ${quantity.toLocaleString()} delivered`
+          : isCancelled
+          ? 'Stopped before completion'
+          : `${delivered.toLocaleString()} / ${quantity.toLocaleString()} delivered (${progressPercent}%)`,
+        status: isCompleted || isPartial
+          ? 'done'
+          : isCancelled
+          ? 'error'
+          : isProcessing || delivered > 0
+          ? 'active'
+          : 'pending',
+      },
+      {
+        key: 'final',
+        title: isCancelled ? (st === 'refunded' ? 'Refunded' : 'Cancelled') : isPartial ? 'Partial Completed' : 'Completed',
+        detail: isCompleted
+          ? 'All quantity successfully delivered'
+          : isCancelled
+          ? 'Remaining balance handled automatically'
+          : isPartial
+          ? `${delivered.toLocaleString()} delivered · ${remains.toLocaleString()} remaining`
+          : etaText,
+        status: isCompleted || isPartial ? 'done' : isCancelled ? 'error' : 'pending',
+      },
+    ];
+
+    res.json({
+      id: orderRow.id + (offset > 0 ? offset : 0),
+      serviceName: orderRow.serviceName,
+      link: orderRow.link,
+      quantity,
+      delivered,
+      remains,
+      startCount,
+      currentCount,
+      charge: Number(orderRow.charge) || 0,
+      status: orderRow.status,
+      normStatus: isCompleted ? 'completed' : isCancelled ? 'cancelled' : isPartial ? 'partial' : isProcessing ? 'processing' : 'pending',
+      refillStatus: orderRow.refillStatus || 'none',
+      progressPercent,
+      createdAt: orderRow.createdAt,
+      elapsedSeconds,
+      avgSpeedPerMin,
+      etaText,
+      isLiveActive: !isCompleted && !isCancelled && !isPartial,
+      syncedAt: new Date().toISOString(),
+      timeline,
+    });
+  } catch (error) {
+    console.error('Failed to track order:', error);
+    res.status(500).json({ error: 'Failed to retrieve live tracking details.' });
+  }
+});
+
 // Request Order Refill
 router.post('/orders/:id/refill', requireAuth, async (req: AuthRequest, res) => {
   try {
