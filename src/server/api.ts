@@ -31,6 +31,7 @@ import { getSupabaseServer, syncPaymentToSupabase, syncUserBalanceToSupabase } f
 import { invalidateSeoThemeCache } from './seoHtml';
 import { verifyPaymentWithOfficialProvider } from './paymentVerification';
 import { clampDiscountPercent, getDiscountedRate } from '../lib/pricing';
+import { computeUserLevel } from '../lib/levels';
 import {
   SUPPORTED_CRYPTO_NETWORKS,
   resolveCryptoProviderCredentials,
@@ -1141,6 +1142,16 @@ const DEFAULT_SETTINGS: Record<string, string> = {
   cashbackDepositPercent: '2',
   cashbackOrderPercent: '1',
   cashbackMinDeposit: '100',
+
+  // Dynamic Level & XP Tier System Defaults (Fund-to-Level-Up)
+  levelSystemEnabled: 'enabled',
+  levelXpPerRupee: '1',
+  levelSilverMinXp: '300',
+  levelSilverDiscountPercent: '2',
+  levelGoldMinXp: '1000',
+  levelGoldDiscountPercent: '5',
+  levelPlatinumMinXp: '2500',
+  levelPlatinumDiscountPercent: '7',
 
   // 1. All UPI Payments (BharatPe / Multi-UPI Default)
   allUpiStatus: 'enabled',
@@ -2650,9 +2661,38 @@ router.get('/user/profile', requireAuth, async (req: AuthRequest, res) => {
       return res.status(404).json({ error: 'User account not found.' });
     }
 
-    res.json(freshUser[0]);
+    const levelSummary = await getUserLevelSummary(freshUser[0].id);
+    res.json({ ...freshUser[0], levelSummary });
   } catch (error) {
     res.status(500).json({ error: 'Failed to retrieve profile.' });
+  }
+});
+
+// Helper: compute user's real XP & Level tier from completed deposits in DB
+async function getUserLevelSummary(userId: number) {
+  const [completedPayments, settingsMap] = await Promise.all([
+    db
+      .select({ amount: payments.amount, status: payments.status })
+      .from(payments)
+      .where(and(eq(payments.userId, userId), eq(payments.status, 'completed'))),
+    getSettingsMap(),
+  ]);
+  const totalDeposited = completedPayments.reduce((sum, p) => {
+    const amt = Number(p.amount);
+    return sum + (Number.isFinite(amt) && amt > 0 ? amt : 0);
+  }, 0);
+  return computeUserLevel(totalDeposited, settingsMap);
+}
+
+// Get Current User Dynamic XP & Level Summary
+router.get('/user/level', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    const summary = await getUserLevelSummary(req.user.id);
+    res.json(summary);
+  } catch (error) {
+    console.error('Failed to compute user level:', error);
+    res.status(500).json({ error: 'Failed to retrieve level progress.' });
   }
 });
 
@@ -3589,6 +3629,21 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
       }
     }
 
+    // 3. Apply Automatic Lifetime Level Tier Discount (Bronze 0%, Silver 2%, Gold 5%, Platinum 7%)
+    let levelDiscountPercent = 0;
+    let levelDiscountSaved = 0;
+    let activeLevelSummary: Awaited<ReturnType<typeof getUserLevelSummary>> | null = null;
+    try {
+      activeLevelSummary = await getUserLevelSummary(dbUser.id);
+      if (activeLevelSummary.enabled && activeLevelSummary.discountPercent > 0) {
+        levelDiscountPercent = activeLevelSummary.discountPercent;
+        levelDiscountSaved = Math.round(((rawCharge * levelDiscountPercent) / 100) * 10000) / 10000;
+        rawCharge = Math.max(0, rawCharge - levelDiscountSaved);
+      }
+    } catch (lvlErr) {
+      console.warn('[LEVEL] Order discount check skipped:', lvlErr);
+    }
+
     const finalOrderAmount = Math.max(0, Math.round(Number(rawCharge) * 10000) / 10000);
     let currentWalletBalance = Math.round(Number(dbUser.balance || 0) * 10000) / 10000;
 
@@ -3695,6 +3750,9 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
       providerOrderId: finalOrder.providerOrderId,
       providerName: providerInfo?.providerName || null,
       newBalance: newWalletBalance,
+      levelDiscountPercent,
+      levelDiscountSaved,
+      levelSummary: activeLevelSummary || undefined,
       insufficientProviderBalance: providerInfo?.insufficientBalance || providerInfo?.providerLowBalance || false,
       balanceUnknown: providerInfo?.balanceUnknown || false,
     });
@@ -5252,6 +5310,17 @@ router.post('/user/add-funds-bharatpe', requireAuth, async (req: AuthRequest, re
       console.warn('[REWARDS] BharatPe deposit reward error:', rewardErr);
     }
 
+    let levelAfterDeposit: Awaited<ReturnType<typeof getUserLevelSummary>> | null = null;
+    let leveledUp = false;
+    try {
+      levelAfterDeposit = await getUserLevelSummary(req.user.id);
+      const settingsMapNow = await getSettingsMap();
+      const prevSummary = computeUserLevel(Math.max(0, levelAfterDeposit.totalDeposited - finalCredit), settingsMapNow);
+      if (levelAfterDeposit.currentTier.level > prevSummary.currentTier.level) {
+        leveledUp = true;
+      }
+    } catch {}
+
     try {
       await syncPaymentToSupabase({
         userId: req.user.id,
@@ -5268,9 +5337,13 @@ router.post('/user/add-funds-bharatpe', requireAuth, async (req: AuthRequest, re
     res.json({
       success: true,
       status: 'completed',
-      message: 'Payment Verified ✓ Funds Added Successfully',
+      message: leveledUp && levelAfterDeposit
+        ? `Payment Verified ✓ Level Up to ${levelAfterDeposit.currentTier.icon} ${levelAfterDeposit.currentTier.name} (${levelAfterDeposit.discountPercent}% Lifetime Discount)!`
+        : 'Payment Verified ✓ Funds Added Successfully',
       transactionId: cleanUtr,
       newBalance: newBal,
+      leveledUp,
+      levelSummary: levelAfterDeposit || undefined,
       rewards: depositRewards ? {
         cashbackCredited: depositRewards.cashbackCredited,
         pointsEarned: depositRewards.pointsEarned,

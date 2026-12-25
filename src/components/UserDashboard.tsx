@@ -70,6 +70,7 @@ import { getCategoryIcon } from '../lib/icons.tsx';
 import { ServiceCategoryIcon } from './ServiceCategoryIcon.tsx';
 import { normalizeWebsiteThemeId } from '../lib/theme.ts';
 import { clampDiscountPercent, getDiscountedRate, formatDiscountLabel } from '../lib/pricing.ts';
+import { computeUserLevel, UserLevelSummary } from '../lib/levels.ts';
 import {
   TikTokColorIcon,
   TikTokIcon,
@@ -608,6 +609,53 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [affiliateCode, setAffiliateCode] = useState<ReferralRewardsData>({ referralCode: '', earnings: 0, visits: 0 });
+  const [liveLevelData, setLiveLevelData] = useState<UserLevelSummary | null>(null);
+
+  const fetchLevelSummary = useCallback(async () => {
+    if (!token) return;
+    try {
+      const res = await fetch('/api/user/level', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.currentTier) {
+          setLiveLevelData(data);
+        }
+      }
+    } catch {
+      // Ignore transient errors
+    }
+  }, [token]);
+
+  useEffect(() => {
+    fetchLevelSummary();
+  }, [fetchLevelSummary, user?.balance]);
+
+  useEffect(() => {
+    const incoming = (user as any)?.levelSummary;
+    if (incoming && incoming.currentTier) {
+      setLiveLevelData(incoming);
+    }
+  }, [user]);
+
+  const levelInfo: UserLevelSummary = useMemo(() => {
+    if (liveLevelData && liveLevelData.currentTier) return liveLevelData;
+    return computeUserLevel(0, publicSettings);
+  }, [liveLevelData, publicSettings]);
+
+  const getProgressWidthClass = (pct: number) => {
+    const step = Math.min(100, Math.max(0, Math.round(pct / 5) * 5));
+    const map: Record<number, string> = {
+      0: 'w-0', 5: 'w-[5%]', 10: 'w-[10%]', 15: 'w-[15%]', 20: 'w-[20%]',
+      25: 'w-1/4', 30: 'w-[30%]', 35: 'w-[35%]', 40: 'w-[40%]', 45: 'w-[45%]',
+      50: 'w-1/2', 55: 'w-[55%]', 60: 'w-[60%]', 65: 'w-[65%]', 70: 'w-[70%]',
+      75: 'w-3/4', 80: 'w-[80%]', 85: 'w-[85%]', 90: 'w-[90%]', 95: 'w-[95%]',
+      100: 'w-full',
+    };
+    return map[step] || 'w-0';
+  };
 
   // Public Settings Fetch & Real-Time Sync
   useEffect(() => {
@@ -1073,6 +1121,9 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           });
         }
         setNewOrder({ categoryId: '', serviceId: '', link: '', quantity: '' });
+        if (data.levelSummary && data.levelSummary.currentTier) {
+          setLiveLevelData(data.levelSummary);
+        }
         onRefreshProfile();
         fetchDashboardData();
       } else {
@@ -1400,11 +1451,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   }, [serviceByIdMap, newOrder.serviceId]);
 
   const estimatedPrice = useMemo(() => {
-    return selectedService
-      ? ((Number(newOrder.quantity) || 0) / 1000) *
-          getDiscountedRate(selectedService.pricePerThousand, selectedService.discountPercent)
-      : 0;
-  }, [selectedService, newOrder.quantity]);
+    if (!selectedService) return 0;
+    const base =
+      ((Number(newOrder.quantity) || 0) / 1000) *
+      getDiscountedRate(selectedService.pricePerThousand, selectedService.discountPercent);
+    const lvlDisc = levelInfo.enabled ? levelInfo.discountPercent : 0;
+    return lvlDisc > 0 ? Math.max(0, base - (base * lvlDisc) / 100) : base;
+  }, [selectedService, newOrder.quantity, levelInfo.enabled, levelInfo.discountPercent]);
 
   const selectedServiceTiming = useMemo(() => {
     return selectedService
@@ -2013,29 +2066,44 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
               <span>{publicSettings.sidebarAddFundsBtnText || '+ Add funds'}</span>
             </button>
 
-            {/* Level Tier Status & Progress */}
+            {/* Level Tier Status & Progress (Live from Completed Deposits) */}
             <div className="mt-4 pt-3 border-t border-white/20 text-xs">
               <div className="flex items-center justify-between text-white font-bold text-[11px]">
                 <span className="flex items-center space-x-1">
-                  <span>🏅 {publicSettings.sidebarLevelNum || 'Level 3'}</span>
+                  <span>{levelInfo.currentTier.icon} Level {levelInfo.currentTier.level}</span>
                 </span>
-                <span className="uppercase tracking-wider text-[10px] bg-white/20 px-2 py-0.5 rounded-md font-extrabold">
-                  {publicSettings.sidebarLevelName || (user.level === 1 ? 'GOLD' : user.level === 2 ? 'SILVER' : 'BRONZE')}
+                <span className="uppercase tracking-wider text-[10px] bg-white/20 px-2 py-0.5 rounded-md font-extrabold flex items-center gap-1">
+                  <span>{levelInfo.currentTier.badgeLabel}</span>
+                  {levelInfo.discountPercent > 0 && (
+                    <span className="text-emerald-200">{levelInfo.discountPercent}%</span>
+                  )}
                 </span>
               </div>
 
-              {/* Progress bar */}
-              <div className="w-full bg-black/20 h-2 rounded-full overflow-hidden mt-2">
-                <div className="bg-white h-full rounded-full w-[55%]" />
+              {/* Dynamic Progress bar */}
+              <div className="w-full bg-black/25 h-2 rounded-full overflow-hidden mt-2">
+                <div className={`bg-white h-full rounded-full transition-all duration-500 ${getProgressWidthClass(levelInfo.progressPercent)}`} />
               </div>
 
               <div className="flex justify-between items-center text-[10px] text-red-100 font-semibold mt-1.5">
-                <span>{publicSettings.sidebarXpText || '66 / 120 XP'}</span>
-                <span>{publicSettings.sidebarNextXp || 'Next: 54 XP'}</span>
+                {levelInfo.nextTier ? (
+                  <>
+                    <span>{levelInfo.xpForCurrentBar} / {levelInfo.xpTargetForBar} XP</span>
+                    <span>Next: {levelInfo.xpRemainingToNext} XP</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{levelInfo.xp} XP</span>
+                    <span className="text-amber-200 font-extrabold">MAX LEVEL</span>
+                  </>
+                )}
               </div>
 
               <button
-                onClick={() => setShowRewardsModal(true)}
+                onClick={() => {
+                  fetchLevelSummary();
+                  setShowRewardsModal(true);
+                }}
                 className="w-full text-center text-[10px] font-black uppercase tracking-wider text-white/95 hover:underline mt-2.5 block cursor-pointer"
               >
                 {publicSettings.sidebarRewardsLinkText || '🏆 VIEW REWARDS & LEVELS'}
@@ -2319,8 +2387,13 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     LEVEL
                   </div>
                   <div className={`text-[13px] sm:text-sm lg:text-[15px] font-extrabold mt-0.5 tracking-tight flex items-center gap-1 truncate ${isDarkMode ? 'text-white' : 'text-stone-900'}`}>
-                    <span>🥉</span>
-                    <span className="truncate">{publicSettings.sidebarLevelName ? publicSettings.sidebarLevelName.replace(/Level\s*\d+/i, '').trim() : 'Bronze'}</span>
+                    <span>{levelInfo.currentTier.icon}</span>
+                    <span className="truncate">{levelInfo.currentTier.name}</span>
+                    {levelInfo.discountPercent > 0 && (
+                      <span className="text-[9px] font-black px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-400 shrink-0">
+                        -{levelInfo.discountPercent}%
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -3253,6 +3326,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                   {formatDiscountLabel(selectedService.discountPercent)}
                                 </span>
                               )}
+                              {levelInfo.enabled && levelInfo.discountPercent > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px] font-black">
+                                  {levelInfo.currentTier.icon} {levelInfo.currentTier.name} -{levelInfo.discountPercent}%
+                                </span>
+                              )}
                             </span>
                             {Number(user.balance || 0) < Number(estimatedPrice || 0) - 0.0001 ? (
                               <span className="text-[#FF3030] font-bold">
@@ -4171,7 +4249,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 token={token}
                 user={user}
                 publicSettings={publicSettings}
-                onRefreshProfile={onRefreshProfile}
+                onRefreshProfile={() => {
+                  onRefreshProfile();
+                  fetchLevelSummary();
+                }}
                 isDarkMode={isDarkMode}
                 currency={currency}
                 formatAmount={formatAmount}
@@ -4944,43 +5025,97 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 <Award className="w-6 h-6" />
               </div>
               <div className="min-w-0">
-                <h3 className={`text-lg font-black ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>Rewards & Level Tier</h3>
-                <p className={`text-xs ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>Spend more to unlock instant VIP discounts & free wallet credits</p>
+                <h3 className={`text-lg font-black ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>Rewards &amp; Level Tiers</h3>
+                <p className={`text-xs ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                  Add funds to earn XP ({levelInfo.xpPerRupee} XP per ₹1) &amp; unlock lifetime order discounts automatically
+                </p>
               </div>
             </div>
 
-            <div className="space-y-3 my-6 text-xs font-semibold">
-              <div className={`p-4 rounded-2xl border flex items-center justify-between gap-2 ${isDarkMode ? 'bg-[#141414] border-[#282828]' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
-                <div className="min-w-0">
-                  <div className={`font-extrabold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>🥉 {publicSettings.sidebarLevelName || 'Bronze Level 3'} (Current)</div>
-                  <div className={`text-[11px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{publicSettings.sidebarXpText || '66/120 XP'} &middot; {publicSettings.level1Perk || 'Standard Rates'}</div>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-600/20 text-emerald-400 font-bold text-[10px] shrink-0">Active</span>
+            {/* Live Progress Summary */}
+            <div className={`p-3.5 rounded-2xl border mb-4 space-y-2 ${isDarkMode ? 'bg-[#141414] border-[#2D2D2D]' : 'bg-amber-50 border-amber-200'}`}>
+              <div className="flex items-center justify-between text-xs font-extrabold">
+                <span className={isDarkMode ? 'text-white' : 'text-gray-900'}>
+                  {levelInfo.currentTier.icon} Level {levelInfo.currentTier.level} {levelInfo.currentTier.name}
+                </span>
+                <span className="font-mono text-amber-400">{levelInfo.xp} XP</span>
               </div>
-
-              <div className={`p-4 rounded-2xl border flex items-center justify-between gap-2 opacity-80 ${isDarkMode ? 'bg-[#141414] border-[#282828]' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
-                <div className="min-w-0">
-                  <div className={`font-extrabold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>🥈 Silver Reseller</div>
-                  <div className={`text-[11px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{publicSettings.level2Perk || '300 XP · 2% Lifetime Discount'}</div>
-                </div>
-                <span className="text-[10px] text-gray-400 font-bold shrink-0">Locked</span>
+              <div className={`w-full h-2.5 rounded-full overflow-hidden ${isDarkMode ? 'bg-black/40' : 'bg-amber-200/70'}`}>
+                <div className={`h-full rounded-full bg-gradient-to-r from-[#FF3030] to-amber-400 transition-all duration-500 ${getProgressWidthClass(levelInfo.progressPercent)}`} />
               </div>
-
-              <div className={`p-4 rounded-2xl border flex items-center justify-between gap-2 opacity-80 ${isDarkMode ? 'bg-[#141414] border-[#282828]' : 'bg-gray-50 border-gray-200 text-gray-700'}`}>
-                <div className="min-w-0">
-                  <div className={`font-extrabold ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>🥇 Gold VIP</div>
-                  <div className={`text-[11px] ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>{publicSettings.level3Perk || '1000 XP · 5% Lifetime Discount'}</div>
-                </div>
-                <span className="text-[10px] text-gray-400 font-bold shrink-0">Locked</span>
+              <div className="flex items-center justify-between text-[11px] text-gray-400 font-semibold">
+                <span>Total Added: <strong className="font-mono text-emerald-400">{formatAmount(levelInfo.totalDeposited)}</strong></span>
+                {levelInfo.nextTier ? (
+                  <span>Add <strong className="font-mono text-amber-400">{formatAmount(levelInfo.rupeesRemainingToNext)}</strong> more → {levelInfo.nextTier.name} ({levelInfo.nextTier.discountPercent}% OFF)</span>
+                ) : (
+                  <span className="text-amber-400 font-bold">Max Tier Unlocked!</span>
+                )}
               </div>
             </div>
 
-            <button
-              onClick={() => setShowRewardsModal(false)}
-              className="w-full py-3 min-h-[44px] rounded-2xl bg-[#FF3030] hover:bg-[#E02424] text-white font-black text-xs uppercase tracking-wider shadow-md shadow-red-950/40 cursor-pointer transition-all"
-            >
-              Close
-            </button>
+            <div className="space-y-2.5 my-4 text-xs font-semibold">
+              {levelInfo.tiers.map((tier) => (
+                <div
+                  key={tier.id}
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-2 transition-all ${
+                    tier.isCurrent
+                      ? isDarkMode
+                        ? 'bg-emerald-950/25 border-emerald-500/40'
+                        : 'bg-emerald-50 border-emerald-300'
+                      : tier.unlocked
+                      ? isDarkMode
+                        ? 'bg-[#141414] border-white/15'
+                        : 'bg-gray-50 border-gray-200'
+                      : isDarkMode
+                      ? 'bg-[#141414] border-[#262626] opacity-75'
+                      : 'bg-gray-50 border-gray-200 opacity-75'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className={`font-extrabold flex items-center gap-1.5 ${isDarkMode ? 'text-white' : 'text-gray-900'}`}>
+                      <span>{tier.icon}</span>
+                      <span>Level {tier.level} · {tier.name}</span>
+                      {tier.isCurrent && <span className="text-[10px] text-emerald-400 font-bold">(Current)</span>}
+                    </div>
+                    <div className={`text-[11px] mt-0.5 ${isDarkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                      {tier.minXp === 0 ? 'Starting tier' : `${tier.minXp.toLocaleString()} XP`} &middot;{' '}
+                      <strong className={tier.discountPercent > 0 ? 'text-emerald-400' : ''}>
+                        {tier.perkLabel}
+                      </strong>
+                    </div>
+                  </div>
+                  {tier.isCurrent ? (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-600/20 text-emerald-400 font-bold text-[10px] shrink-0">Active</span>
+                  ) : tier.unlocked ? (
+                    <span className="px-2.5 py-1 rounded-full bg-sky-600/20 text-sky-400 font-bold text-[10px] shrink-0">Unlocked</span>
+                  ) : (
+                    <span className="text-[10px] text-gray-400 font-bold shrink-0">Locked</span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-2">
+              {levelInfo.nextTier && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRewardsModal(false);
+                    setActiveTab('add-funds');
+                  }}
+                  className="flex-1 py-3 min-h-[44px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-stone-950 font-black text-xs uppercase tracking-wider cursor-pointer transition-all"
+                >
+                  + Add Funds to Level Up
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowRewardsModal(false)}
+                className={`${levelInfo.nextTier ? 'px-5' : 'w-full'} py-3 min-h-[44px] rounded-2xl bg-[#FF3030] hover:bg-[#E02424] text-white font-black text-xs uppercase tracking-wider shadow-md shadow-red-950/40 cursor-pointer transition-all`}
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

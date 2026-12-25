@@ -710,6 +710,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     cashbackDepositPercent: '2',
     cashbackOrderPercent: '1',
     cashbackMinDeposit: '100',
+    levelSystemEnabled: 'enabled',
+    levelXpPerRupee: '1',
+    levelSilverMinXp: '300',
+    levelSilverDiscountPercent: '2',
+    levelGoldMinXp: '1000',
+    levelGoldDiscountPercent: '5',
+    levelPlatinumMinXp: '2500',
+    levelPlatinumDiscountPercent: '7',
     sidebarAddFundsBtnText: '+ Add funds',
     sidebarLevelNum: 'Level 3',
     sidebarLevelName: 'BRONZE',
@@ -3234,6 +3242,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
         cashbackDepositPercent: String(panelSettings.cashbackDepositPercent ?? '2'),
         cashbackOrderPercent: String(panelSettings.cashbackOrderPercent ?? '1'),
         cashbackMinDeposit: String(panelSettings.cashbackMinDeposit ?? '100'),
+        levelSystemEnabled: panelSettings.levelSystemEnabled || 'enabled',
+        levelXpPerRupee: String(panelSettings.levelXpPerRupee ?? '1'),
+        levelSilverMinXp: String(panelSettings.levelSilverMinXp ?? '300'),
+        levelSilverDiscountPercent: String(panelSettings.levelSilverDiscountPercent ?? '2'),
+        levelGoldMinXp: String(panelSettings.levelGoldMinXp ?? '1000'),
+        levelGoldDiscountPercent: String(panelSettings.levelGoldDiscountPercent ?? '5'),
+        levelPlatinumMinXp: String(panelSettings.levelPlatinumMinXp ?? '2500'),
+        levelPlatinumDiscountPercent: String(panelSettings.levelPlatinumDiscountPercent ?? '7'),
       };
       const res = await fetch(getApiUrl('/api/admin/settings'), {
         method: 'POST',
@@ -10322,6 +10338,110 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         max="100000"
                         value={panelSettings.cashbackMinDeposit ?? '100'}
                         onChange={e => setPanelSettings({ ...panelSettings, cashbackMinDeposit: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Fund-to-Level-Up Tier Controls (Bronze / Silver / Gold / Platinum) */}
+                <div className="p-4 rounded-xl bg-[#0b101f] border border-amber-500/20 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-amber-400 uppercase tracking-wide flex items-center gap-1.5">
+                        <Award className="w-4 h-4" />
+                        <span>Auto Level-Up &amp; Lifetime Discount Tiers (Fund Based)</span>
+                      </div>
+                      <p className="text-[11px] text-gray-400 mt-0.5">
+                        Users automatically earn XP as they add funds, level up from Bronze → Silver → Gold → Platinum, and get the tier discount automatically on every order.
+                      </p>
+                    </div>
+                    <select
+                      value={panelSettings.levelSystemEnabled || 'enabled'}
+                      onChange={e => setPanelSettings({ ...panelSettings, levelSystemEnabled: e.target.value })}
+                      className="px-3 py-1.5 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="enabled">Enabled</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-400 mb-1">XP per ₹1 Added</label>
+                      <input
+                        type="number"
+                        min="0.01"
+                        max="100"
+                        step="0.5"
+                        value={panelSettings.levelXpPerRupee ?? '1'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelXpPerRupee: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-gray-300 mb-1">🥈 Silver XP</label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={panelSettings.levelSilverMinXp ?? '300'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelSilverMinXp: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-emerald-400 mb-1">Silver Disc %</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.5"
+                        value={panelSettings.levelSilverDiscountPercent ?? '2'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelSilverDiscountPercent: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-amber-300 mb-1">🥇 Gold XP</label>
+                      <input
+                        type="number"
+                        min="2"
+                        value={panelSettings.levelGoldMinXp ?? '1000'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelGoldMinXp: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-emerald-400 mb-1">Gold Disc %</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.5"
+                        value={panelSettings.levelGoldDiscountPercent ?? '5'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelGoldDiscountPercent: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-sky-300 mb-1">💎 Platinum XP</label>
+                      <input
+                        type="number"
+                        min="3"
+                        value={panelSettings.levelPlatinumMinXp ?? '2500'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelPlatinumMinXp: e.target.value })}
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-emerald-400 mb-1">Platinum Disc %</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="50"
+                        step="0.5"
+                        value={panelSettings.levelPlatinumDiscountPercent ?? '7'}
+                        onChange={e => setPanelSettings({ ...panelSettings, levelPlatinumDiscountPercent: e.target.value })}
                         className="w-full px-2.5 py-2 rounded-lg bg-[#080d1a] border border-white/10 text-white text-xs font-mono"
                       />
                     </div>
