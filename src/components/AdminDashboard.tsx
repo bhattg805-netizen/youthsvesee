@@ -60,6 +60,7 @@ import {
   ArrowDown,
   GripVertical,
   Eye,
+  EyeOff,
   Info,
   LayoutTemplate,
   Bookmark,
@@ -235,6 +236,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
   const [categorySearchQuery, setCategorySearchQuery] = useState('');
+  const [togglingCategoryId, setTogglingCategoryId] = useState<number | null>(null);
+  const [bulkTogglingCategories, setBulkTogglingCategories] = useState(false);
+  const [togglingServiceId, setTogglingServiceId] = useState<number | null>(null);
 
   // SMM Services Search & Bulk Delete States
   const [serviceSearchQuery, setServiceSearchQuery] = useState('');
@@ -2054,6 +2058,114 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       showError('Error deleting category.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Toggle single Category Visibility (Hide / Show on User Panel)
+  const handleToggleCategoryStatus = async (cat: Category) => {
+    if (togglingCategoryId === cat.id) return;
+    const isCurrentlyHidden = cat.status === 'inactive';
+    const nextStatus: 'active' | 'inactive' = isCurrentlyHidden ? 'active' : 'inactive';
+    const previousStatus = cat.status;
+    setTogglingCategoryId(cat.id);
+    setCategories((prev) => prev.map((c) => (c.id === cat.id ? { ...c, status: nextStatus } : c)));
+    try {
+      const res = await fetch(getApiUrl(`/api/admin/categories/${cat.id}/status`), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        showSuccess(
+          nextStatus === 'inactive'
+            ? `"${cat.name}" hidden from User Panel.`
+            : `"${cat.name}" is now visible on User Panel.`
+        );
+        notifyCatalogChanged();
+      } else {
+        setCategories((prev) => prev.map((c) => (c.id === cat.id ? { ...c, status: previousStatus } : c)));
+        const err = await res.json().catch(() => ({}));
+        showError(err.error || 'Failed to update category visibility.');
+      }
+    } catch {
+      setCategories((prev) => prev.map((c) => (c.id === cat.id ? { ...c, status: previousStatus } : c)));
+      showError('Network error while updating category visibility.');
+    } finally {
+      setTogglingCategoryId(null);
+    }
+  };
+
+  // Bulk Hide / Show selected categories
+  const handleBulkCategoryStatus = async (nextStatus: 'active' | 'inactive') => {
+    if (selectedCategoryIds.length === 0 || bulkTogglingCategories) return;
+    setBulkTogglingCategories(true);
+    try {
+      const res = await fetch(getApiUrl('/api/admin/categories/bulk-status'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ categoryIds: selectedCategoryIds, status: nextStatus }),
+      });
+      if (res.ok) {
+        const idSet = new Set(selectedCategoryIds);
+        setCategories((prev) => prev.map((c) => (idSet.has(c.id) ? { ...c, status: nextStatus } : c)));
+        showSuccess(
+          nextStatus === 'inactive'
+            ? `${selectedCategoryIds.length} category(ies) hidden from User Panel.`
+            : `${selectedCategoryIds.length} category(ies) are now visible on User Panel.`
+        );
+        setSelectedCategoryIds([]);
+        notifyCatalogChanged();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showError(err.error || 'Failed to update selected categories.');
+      }
+    } catch {
+      showError('Network error while updating selected categories.');
+    } finally {
+      setBulkTogglingCategories(false);
+    }
+  };
+
+  // Toggle single Service Visibility (Hide / Show on User Panel)
+  const handleToggleServiceStatus = async (srv: Service) => {
+    if (togglingServiceId === srv.id) return;
+    const isCurrentlyHidden = srv.status === 'inactive';
+    const nextStatus: 'active' | 'inactive' = isCurrentlyHidden ? 'active' : 'inactive';
+    const previousStatus = srv.status;
+    setTogglingServiceId(srv.id);
+    setServices((prev) => prev.map((s) => (s.id === srv.id ? { ...s, status: nextStatus } : s)));
+    try {
+      const res = await fetch(getApiUrl(`/api/admin/services/${srv.id}/status`), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (res.ok) {
+        showSuccess(
+          nextStatus === 'inactive'
+            ? `Service #${srv.id} hidden from User Panel.`
+            : `Service #${srv.id} is now visible on User Panel.`
+        );
+        notifyCatalogChanged();
+      } else {
+        setServices((prev) => prev.map((s) => (s.id === srv.id ? { ...s, status: previousStatus } : s)));
+        const err = await res.json().catch(() => ({}));
+        showError(err.error || 'Failed to update service visibility.');
+      }
+    } catch {
+      setServices((prev) => prev.map((s) => (s.id === srv.id ? { ...s, status: previousStatus } : s)));
+      showError('Network error while updating service visibility.');
+    } finally {
+      setTogglingServiceId(null);
     }
   };
 
@@ -6070,7 +6182,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     </label>
 
                     {selectedCategoryIds.length > 0 && (
-                      <div className="flex items-center">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         {showBulkDeleteConfirm ? (
                           <div className="flex items-center space-x-1.5 bg-red-600/10 p-1 rounded-lg border border-red-500/20 animate-pulse">
                             <span className="text-[9px] text-red-300 font-bold px-1">Delete Selected?</span>
@@ -6090,15 +6202,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                             </button>
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => setShowBulkDeleteConfirm(true)}
-                            className="flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-red-600/20 hover:bg-red-600 border border-red-500/20 text-red-400 hover:text-white font-bold text-[10px] transition-all cursor-pointer"
-                            title="Delete selected categories and all their services"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            <span>Delete Selected ({selectedCategoryIds.length})</span>
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={bulkTogglingCategories}
+                              onClick={() => handleBulkCategoryStatus('inactive')}
+                              className="flex items-center space-x-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/25 text-amber-300 font-bold text-[10px] transition-all cursor-pointer disabled:opacity-50"
+                              title="Hide selected categories from User Panel"
+                            >
+                              <EyeOff className="w-3 h-3" />
+                              <span>Hide ({selectedCategoryIds.length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkTogglingCategories}
+                              onClick={() => handleBulkCategoryStatus('active')}
+                              className="flex items-center space-x-1 px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/25 text-emerald-300 font-bold text-[10px] transition-all cursor-pointer disabled:opacity-50"
+                              title="Show selected categories on User Panel"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Show ({selectedCategoryIds.length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowBulkDeleteConfirm(true)}
+                              className="flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-red-600/20 hover:bg-red-600 border border-red-500/20 text-red-400 hover:text-white font-bold text-[10px] transition-all cursor-pointer"
+                              title="Delete selected categories and all their services"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete ({selectedCategoryIds.length})</span>
+                            </button>
+                          </>
                         )}
                       </div>
                     )}
@@ -6123,6 +6257,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     {filteredCategories.map((cat, catIdx) => {
                       const serviceCount = services.filter((s) => s.categoryId === cat.id).length;
                       const isSelected = selectedCategoryIds.includes(cat.id);
+                      const isHiddenCat = cat.status === 'inactive';
                       const isFirstCat = catIdx === 0;
                       const isLastCat = catIdx === filteredCategories.length - 1;
                       const isDraggingThis = dragCatState?.draggedId === cat.id;
@@ -6151,6 +6286,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                               ? 'opacity-60 ring-2 ring-purple-500/80 bg-purple-500/15 scale-[0.99] shadow-lg'
                               : isSelected
                               ? 'border-purple-500/40 bg-purple-500/5'
+                              : isHiddenCat
+                              ? 'border-amber-500/30 bg-amber-500/5 opacity-80'
                               : 'border-white/5 hover:border-white/10'
                           } ${dropIndicatorClass}`}
                         >
@@ -6175,14 +6312,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                               {getCategoryIcon(cat.icon, cat.name, 'w-3.5 h-3.5')}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <span className="font-bold text-gray-200 leading-snug break-words whitespace-normal block">
+                              <span className={`font-bold leading-snug break-words whitespace-normal block ${isHiddenCat ? 'text-gray-400 line-through decoration-amber-500/60' : 'text-gray-200'}`}>
                                 {cat.name}
                               </span>
+                              {isHiddenCat && (
+                                <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                  <EyeOff className="w-2.5 h-2.5" />
+                                  Hidden from users
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 pl-7 pt-1.5 border-t border-white/5">
-                            <span className="text-[10px] text-gray-400 font-mono">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pl-2 sm:pl-7 pt-1.5 border-t border-white/5">
+                            <span className="text-[10px] text-gray-400 font-mono whitespace-nowrap">
                               {serviceCount} {serviceCount === 1 ? 'service' : 'services'}
                             </span>
 
@@ -6214,7 +6357,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                 </button>
                               </div>
                             ) : (
-                              <div className="flex items-center space-x-1 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex flex-wrap items-center gap-1" onClick={(e) => e.stopPropagation()}>
                                 <button
                                   type="button"
                                   disabled={isFirstCat}
@@ -6245,12 +6388,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={togglingCategoryId === cat.id}
+                                  onClick={() => handleToggleCategoryStatus(cat)}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all border flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                    isHiddenCat
+                                      ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                                      : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/25'
+                                  }`}
+                                  title={isHiddenCat ? 'Show this category on User Panel' : 'Hide this category from User Panel'}
+                                >
+                                  {isHiddenCat ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                  <span>{isHiddenCat ? 'Show' : 'Hide'}</span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => {
                                     setEditingCategory(cat);
                                     setEditingCategoryName(cat.name);
                                     setEditingCategoryIcon(cat.icon || '');
                                   }}
-                                  className="px-2.5 py-1 bg-white/5 hover:bg-white/10 text-gray-300 rounded-lg text-[10px] font-bold transition-all border border-white/5 cursor-pointer"
+                                  className="px-2 py-1 bg-white/5 hover:bg-white/10 text-gray-300 rounded-lg text-[10px] font-bold transition-all border border-white/5 cursor-pointer"
                                   title="Edit category"
                                 >
                                   Edit
@@ -6260,7 +6417,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                   onClick={() => {
                                     setCategoryIdToDelete(cat.id);
                                   }}
-                                  className="px-2.5 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 rounded-lg text-[10px] font-bold transition-all border border-red-500/10 cursor-pointer"
+                                  className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 hover:text-red-300 rounded-lg text-[10px] font-bold transition-all border border-red-500/10 cursor-pointer"
                                   title="Delete category and all its services"
                                 >
                                   Delete
@@ -6874,11 +7031,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                 </td>
                                 <td className="px-4 py-4 font-mono text-gray-500">#{srv.id}</td>
                                 <td className="px-6 py-4 min-w-[240px]">
-                                  <div className="font-semibold text-white leading-snug break-words">{srv.name}</div>
+                                  <div className={`font-semibold leading-snug break-words ${srv.status === 'inactive' ? 'text-gray-400 line-through decoration-amber-500/60' : 'text-white'}`}>{srv.name}</div>
                                   <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                    {srv.status === 'inactive' && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold uppercase tracking-wider">
+                                        <EyeOff className="w-2.5 h-2.5" />
+                                        Hidden
+                                      </span>
+                                    )}
                                     {catObj && (
                                       <span className="text-[10px] px-2 py-0.5 rounded bg-purple-500/10 text-purple-300 border border-purple-500/20 font-medium">
                                         {catObj.name}
+                                      </span>
+                                    )}
+                                    {catObj?.status === 'inactive' && srv.status !== 'inactive' && (
+                                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 font-medium">
+                                        Category Hidden
                                       </span>
                                     )}
                                     {srv.description && (
@@ -6953,6 +7121,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                           ? `${clampDiscountPercent(srv.discountPercent)}%`
                                           : 'Off'}
                                       </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={togglingServiceId === srv.id}
+                                      onClick={() => handleToggleServiceStatus(srv)}
+                                      title={srv.status === 'inactive' ? 'Show this service on User Panel' : 'Hide this service from User Panel'}
+                                      className={`px-2 py-1 text-xs rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 border disabled:opacity-50 ${
+                                        srv.status === 'inactive'
+                                          ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30'
+                                          : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/25'
+                                      }`}
+                                    >
+                                      {srv.status === 'inactive' ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                      <span>{srv.status === 'inactive' ? 'Show' : 'Hide'}</span>
                                     </button>
                                     <button
                                       onClick={() => setSelectedServiceForEdit(srv)}

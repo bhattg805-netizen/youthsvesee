@@ -2832,7 +2832,7 @@ router.all('/v1', async (req, res) => {
           })
           .from(services)
           .innerJoin(categories, eq(services.categoryId, categories.id))
-          .where(eq(services.status, 'active'));
+          .where(and(eq(services.status, 'active'), eq(categories.status, 'active')));
 
         const responseServices = activeServices.map(srv => {
           // Adjust rate for service discount and user's customRate if applicable
@@ -2877,6 +2877,15 @@ router.all('/v1', async (req, res) => {
           .limit(1);
 
         if (sResult.length === 0 || sResult[0].status !== 'active') {
+          return res.status(400).json({ error: 'Service is unavailable' });
+        }
+
+        const sCatRows = await db
+          .select({ status: categories.status })
+          .from(categories)
+          .where(eq(categories.id, sResult[0].categoryId))
+          .limit(1);
+        if (sCatRows.length === 0 || sCatRows[0].status !== 'active') {
           return res.status(400).json({ error: 'Service is unavailable' });
         }
 
@@ -3110,7 +3119,7 @@ async function loadPublicServicesJsonCached(forceRefresh = false): Promise<strin
     })
     .from(services)
     .innerJoin(categories, eq(services.categoryId, categories.id))
-    .where(eq(services.status, 'active'))
+    .where(and(eq(services.status, 'active'), eq(categories.status, 'active')))
     .orderBy(categories.sortOrder, categories.id, services.sortOrder, services.id)
     .then((list) => {
       cachedPublicServicesJson = JSON.stringify(list);
@@ -3183,8 +3192,8 @@ async function loadActiveServicesCached(forceRefresh = false) {
       categoryIcon: categories.icon,
     })
     .from(services)
-    .leftJoin(categories, eq(services.categoryId, categories.id))
-    .where(eq(services.status, 'active'))
+    .innerJoin(categories, eq(services.categoryId, categories.id))
+    .where(and(eq(services.status, 'active'), eq(categories.status, 'active')))
     .orderBy(services.sortOrder, services.id)
     .then((activeServices) => {
       cachedServicesList = activeServices;
@@ -3581,6 +3590,15 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'Selected service is currently unavailable. Please choose another service.' });
     }
 
+    const catCheckRows = await db
+      .select({ status: categories.status })
+      .from(categories)
+      .where(eq(categories.id, serviceRows[0].categoryId))
+      .limit(1);
+    if (catCheckRows.length === 0 || catCheckRows[0].status !== 'active') {
+      return res.status(400).json({ error: 'Selected service is currently unavailable. Please choose another service.' });
+    }
+
     const s = serviceRows[0];
     if (qty < s.minAmount || qty > s.maxAmount) {
       return res.status(400).json({ error: `Quantity for this service must be between ${s.minAmount} and ${s.maxAmount}.` });
@@ -3802,6 +3820,16 @@ router.post('/orders/mass', requireAuth, async (req: AuthRequest, res) => {
       const service = await db.select().from(services).where(eq(services.id, serviceId)).limit(1);
       if (service.length === 0 || service[0].status !== 'active') {
         results.push({ line, error: 'Service not active or not found.' });
+        continue;
+      }
+
+      const catCheck = await db
+        .select({ status: categories.status })
+        .from(categories)
+        .where(eq(categories.id, service[0].categoryId))
+        .limit(1);
+      if (catCheck.length === 0 || catCheck[0].status !== 'active') {
+        results.push({ line, error: 'Service category is currently hidden.' });
         continue;
       }
 
@@ -8372,6 +8400,72 @@ const handleAdminUpdateCategory = async (req: AuthRequest, res: any) => {
 router.put('/admin/categories/:id', requireAdmin, handleAdminUpdateCategory);
 router.patch('/admin/categories/:id', requireAdmin, handleAdminUpdateCategory);
 
+// Admin: Toggle Category Visibility (Hide / Show on User Panel)
+router.patch('/admin/categories/:id/status', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const catId = parseInt(req.params.id, 10);
+    if (isNaN(catId) || catId <= 0) {
+      return res.status(400).json({ error: 'Invalid Category ID.' });
+    }
+    const nextStatus = String(req.body?.status || '').toLowerCase() === 'inactive' ? 'inactive' : 'active';
+    const updated = await db
+      .update(categories)
+      .set({ status: nextStatus })
+      .where(eq(categories.id, catId))
+      .returning();
+
+    if (!updated || updated.length === 0) {
+      return res.status(404).json({ error: 'Category not found.' });
+    }
+
+    invalidateCatalogCache();
+    await logActivity(
+      req.user?.id || null,
+      nextStatus === 'inactive' ? 'Hide Category' : 'Show Category',
+      `${nextStatus === 'inactive' ? 'Hidden' : 'Shown'} category #${catId} (${updated[0].name})`,
+      req.ip
+    );
+    res.json({ success: true, category: updated[0] });
+  } catch (error) {
+    console.error('Failed to toggle category status:', error);
+    res.status(500).json({ error: 'Failed to update category visibility.' });
+  }
+});
+
+// Admin: Bulk Toggle Category Visibility (Hide / Show selected categories)
+router.post('/admin/categories/bulk-status', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const { categoryIds, status: rawStatus } = req.body || {};
+    if (!Array.isArray(categoryIds) || categoryIds.length === 0) {
+      return res.status(400).json({ error: 'Please select at least one category.' });
+    }
+    const nextStatus = String(rawStatus || '').toLowerCase() === 'inactive' ? 'inactive' : 'active';
+    const cleanIds = Array.from(
+      new Set(categoryIds.map((id: any) => parseInt(String(id), 10)).filter((id: number) => !isNaN(id) && id > 0))
+    );
+    if (cleanIds.length === 0) {
+      return res.status(400).json({ error: 'No valid category IDs provided.' });
+    }
+
+    await db
+      .update(categories)
+      .set({ status: nextStatus })
+      .where(inArray(categories.id, cleanIds));
+
+    invalidateCatalogCache();
+    await logActivity(
+      req.user?.id || null,
+      nextStatus === 'inactive' ? 'Bulk Hide Categories' : 'Bulk Show Categories',
+      `${nextStatus === 'inactive' ? 'Hidden' : 'Shown'} ${cleanIds.length} category(ies)`,
+      req.ip
+    );
+    res.json({ success: true, status: nextStatus, count: cleanIds.length });
+  } catch (error) {
+    console.error('Failed to bulk update category visibility:', error);
+    res.status(500).json({ error: 'Failed to update categories visibility.' });
+  }
+});
+
 // Admin: Get Support Tickets
 router.get('/admin/tickets', requireAdmin, async (req: AuthRequest, res) => {
   try {
@@ -9452,6 +9546,43 @@ router.patch('/admin/services/:id/discount', requireAdmin, async (req: AuthReque
   } catch (error) {
     console.error('Failed to update service discount:', error);
     res.status(500).json({ error: 'Failed to update service discount.' });
+  }
+});
+
+// Admin: Toggle Service Visibility (Hide / Show on User Panel without touching provider links)
+router.patch('/admin/services/:id/status', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const srvId = parseInt(req.params.id, 10);
+    if (isNaN(srvId) || srvId <= 0) {
+      return res.status(400).json({ error: 'Invalid service ID.' });
+    }
+    const nextStatus = String(req.body?.status || '').toLowerCase() === 'inactive' ? 'inactive' : 'active';
+    const existing = await db
+      .select({ id: services.id, name: services.name })
+      .from(services)
+      .where(eq(services.id, srvId))
+      .limit(1);
+
+    if (existing.length === 0) {
+      return res.status(404).json({ error: 'Service not found.' });
+    }
+
+    await db
+      .update(services)
+      .set({ status: nextStatus })
+      .where(eq(services.id, srvId));
+
+    invalidateCatalogCache();
+    await logActivity(
+      req.user?.id || null,
+      nextStatus === 'inactive' ? 'Hide Service' : 'Show Service',
+      `${nextStatus === 'inactive' ? 'Hidden' : 'Shown'} service #${srvId} (${existing[0].name})`,
+      req.ip
+    );
+    res.json({ success: true, id: srvId, status: nextStatus });
+  } catch (error) {
+    console.error('Failed to toggle service status:', error);
+    res.status(500).json({ error: 'Failed to update service visibility.' });
   }
 });
 
