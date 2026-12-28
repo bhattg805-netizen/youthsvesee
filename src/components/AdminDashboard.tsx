@@ -246,6 +246,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   const [serviceProviderFilter, setServiceProviderFilter] = useState('');
   const [selectedServiceIds, setSelectedServiceIds] = useState<number[]>([]);
   const [showBulkDeleteServicesConfirm, setShowBulkDeleteServicesConfirm] = useState(false);
+  const [adminUsersLimit, setAdminUsersLimit] = useState(30);
+  const [adminOrdersLimit, setAdminOrdersLimit] = useState(30);
+  const [adminServicesLimit, setAdminServicesLimit] = useState(40);
+  const [adminLogsLimit, setAdminLogsLimit] = useState(40);
   const [newService, setNewService] = useState({
     categoryId: '',
     name: '',
@@ -888,20 +892,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     fetchAdminData();
   }, [token, activeTab]);
 
-  // Periodic 30s live stats & user ledger updater when viewing stats or users tab
+  // Periodic 45s live stats & user ledger updater when viewing stats or users tab (pauses when tab hidden)
   useEffect(() => {
     if ((activeTab === 'stats' || activeTab === 'users') && token) {
       const interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         fetchStats();
-      }, 30000);
+      }, 45000);
       return () => clearInterval(interval);
     }
   }, [activeTab, token]);
 
-  // Periodic 12s live orders updater when viewing the orders dashboard
+  // Periodic 25s live orders updater when viewing the orders dashboard (pauses when tab hidden)
   useEffect(() => {
     if (activeTab === 'orders' && token) {
       const interval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         const headers = { Authorization: `Bearer ${token}` };
         fetch(getApiUrl('/api/admin/orders'), { headers })
           .then(res => res.ok ? res.json() : null)
@@ -910,7 +916,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
           })
           .catch(() => {});
         fetchCronStatus();
-      }, 12000);
+      }, 25000);
       return () => clearInterval(interval);
     }
   }, [activeTab, token]);
@@ -2351,6 +2357,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     );
   }, [categories, categorySearchQuery]);
 
+  // Precomputed O(1) lookup maps to prevent O(N*M) renders on mobile
+  const serviceCountByCategory = useMemo(() => {
+    const map = new Map<number, number>();
+    for (let i = 0; i < services.length; i++) {
+      const cid = services[i].categoryId;
+      map.set(cid, (map.get(cid) || 0) + 1);
+    }
+    return map;
+  }, [services]);
+
+  const providerById = useMemo(() => {
+    const map = new Map<number, any>();
+    for (let i = 0; i < providersList.length; i++) {
+      map.set(providersList[i].id, providersList[i]);
+    }
+    return map;
+  }, [providersList]);
+
+  const categoryById = useMemo(() => {
+    const map = new Map<number, Category>();
+    for (let i = 0; i < categories.length; i++) {
+      map.set(categories[i].id, categories[i]);
+    }
+    return map;
+  }, [categories]);
+
   // Categories available for the currently selected Provider filter in Curated SMM Catalog
   const catalogCategoriesForProvider = useMemo(() => {
     if (!serviceProviderFilter) return categories;
@@ -3567,31 +3599,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   // Recharts color variables
   // Analytics charts rendered via code-split AdminAnalyticsCharts
 
-  // Filtering
-  const filteredUsers = usersList.filter(u =>
-    (u.email || '').toLowerCase().includes(userSearch.toLowerCase()) ||
-    (u.name && u.name.toLowerCase().includes(userSearch.toLowerCase()))
-  );
-
-  const filteredOrders = ordersList.filter(o => {
-    // Status Filter
-    if (orderStatusFilter !== 'all') {
-      const orderStat = (o.status || '').toLowerCase();
-      if (orderStatusFilter === 'pending' && orderStat !== 'pending') return false;
-      if (orderStatusFilter === 'processing' && orderStat !== 'processing' && orderStat !== 'inprogress') return false;
-      if (orderStatusFilter === 'completed' && orderStat !== 'completed' && orderStat !== 'complete') return false;
-      if (orderStatusFilter === 'partial' && orderStat !== 'partial') return false;
-      if (orderStatusFilter === 'cancelled' && orderStat !== 'cancelled') return false;
-      if (orderStatusFilter === 'refunded' && orderStat !== 'refunded') return false;
-    }
-
-    // Search query Filter
-    return (
-      (o.serviceName && o.serviceName.toLowerCase().includes(orderSearch.toLowerCase())) ||
-      (o.link || '').toLowerCase().includes(orderSearch.toLowerCase()) ||
-      (o.userEmail && o.userEmail.toLowerCase().includes(orderSearch.toLowerCase()))
+  // Memoized filtering so unrelated UI interactions don't rescan large lists on phones
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.toLowerCase();
+    if (!q) return usersList;
+    return usersList.filter(u =>
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.name && u.name.toLowerCase().includes(q))
     );
-  });
+  }, [usersList, userSearch]);
+
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.toLowerCase();
+    return ordersList.filter(o => {
+      if (orderStatusFilter !== 'all') {
+        const orderStat = (o.status || '').toLowerCase();
+        if (orderStatusFilter === 'pending' && orderStat !== 'pending') return false;
+        if (orderStatusFilter === 'processing' && orderStat !== 'processing' && orderStat !== 'inprogress') return false;
+        if (orderStatusFilter === 'completed' && orderStat !== 'completed' && orderStat !== 'complete') return false;
+        if (orderStatusFilter === 'partial' && orderStat !== 'partial') return false;
+        if (orderStatusFilter === 'cancelled' && orderStat !== 'cancelled') return false;
+        if (orderStatusFilter === 'refunded' && orderStat !== 'refunded') return false;
+      }
+      if (!q) return true;
+      return (
+        (o.serviceName && o.serviceName.toLowerCase().includes(q)) ||
+        (o.link || '').toLowerCase().includes(q) ||
+        (o.userEmail && o.userEmail.toLowerCase().includes(q))
+      );
+    });
+  }, [ordersList, orderStatusFilter, orderSearch]);
+
+  useEffect(() => {
+    setAdminUsersLimit(30);
+  }, [userSearch]);
+
+  useEffect(() => {
+    setAdminOrdersLimit(30);
+  }, [orderSearch, orderStatusFilter]);
+
+  useEffect(() => {
+    setAdminServicesLimit(40);
+  }, [serviceSearchQuery, serviceCategoryFilter, serviceProviderFilter]);
+
+  const visibleAdminUsers = useMemo(() => filteredUsers.slice(0, adminUsersLimit), [filteredUsers, adminUsersLimit]);
+  const visibleAdminOrders = useMemo(() => filteredOrders.slice(0, adminOrdersLimit), [filteredOrders, adminOrdersLimit]);
+  const visibleAdminServices = useMemo(() => filteredServices.slice(0, adminServicesLimit), [filteredServices, adminServicesLimit]);
+  const visibleAdminLogs = useMemo(() => logs.slice(0, adminLogsLimit), [logs, adminLogsLimit]);
 
   const tabInfo: Record<string, { title: string; subtitle: string }> = {
     stats: { title: 'Analytics & Overview', subtitle: 'Real-time financial velocity, status ratios, and account metrics.' },
@@ -3697,7 +3751,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       {/* Mobile Drawer Backdrop */}
       {mobileNavOpen && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 md:hidden"
+          className="fixed inset-0 bg-black/70 sm:bg-black/60 sm:backdrop-blur-xs z-50 md:hidden"
           onClick={() => setMobileNavOpen(false)}
         />
       )}
@@ -4623,7 +4677,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   <tbody className={`divide-y ${
                     adminTheme === 'espresso' ? 'divide-[#2c231d]' : adminTheme === 'light' ? 'divide-gray-100' : 'divide-white/5'
                   }`}>
-                    {filteredUsers.map(u => (
+                    {visibleAdminUsers.map(u => (
                       <tr key={u.id} className={`transition-colors text-xs ${
                         adminTheme === 'espresso'
                           ? 'hover:bg-[#28211c]'
@@ -4744,13 +4798,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   </tbody>
                 </table>
               </div>
+              {filteredUsers.length > visibleAdminUsers.length && (
+                <div className="px-4 py-3 border-t border-white/5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-gray-400">
+                    Showing {visibleAdminUsers.length} of {filteredUsers.length} users
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAdminUsersLimit(prev => prev + 30)}
+                    className="px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/30 text-purple-300 font-bold cursor-pointer transition-all"
+                  >
+                    Show More ({filteredUsers.length - visibleAdminUsers.length} remaining)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {/* Modal: View Full User Orders & Lifetime Spending History */}
         {viewingUserOrders && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 sm:bg-black/80 sm:backdrop-blur-sm animate-fade-in">
             <div className="bg-[#15181E] border border-white/10 rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
               {/* Modal Header */}
               <div className="p-5 border-b border-white/10 flex items-center justify-between bg-white/5">
@@ -5165,7 +5233,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     <tbody className={`divide-y ${
                       adminTheme === 'espresso' ? 'divide-[#2c231d]' : adminTheme === 'light' ? 'divide-gray-100' : 'divide-white/5'
                     }`}>
-                      {filteredOrders.map(ord => (
+                      {visibleAdminOrders.map(ord => (
                         <tr key={ord.id} className={`transition-colors text-xs ${
                           adminTheme === 'espresso'
                             ? 'hover:bg-[#28211c]'
@@ -5370,6 +5438,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     </tbody>
                   </table>
                 </div>
+                {filteredOrders.length > visibleAdminOrders.length && (
+                  <div className="px-4 py-3 border-t border-white/5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-gray-400">
+                      Showing {visibleAdminOrders.length} of {filteredOrders.length} orders
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAdminOrdersLimit(prev => prev + 30)}
+                      className="px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/30 text-purple-300 font-bold cursor-pointer transition-all"
+                    >
+                      Show More Orders ({filteredOrders.length - visibleAdminOrders.length} remaining)
+                    </button>
+                  </div>
+                )}
 
                 {/* Table Footer with quick navigation */}
                 <div className={`px-4 py-3 border-t flex flex-col sm:flex-row items-center justify-between gap-2 text-xs ${
@@ -5881,7 +5963,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
         {/* Edit Provider Modal */}
         {selectedProviderForEdit && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 sm:bg-black/75 sm:backdrop-blur-sm p-4 animate-in fade-in duration-150">
             <div className="w-full max-w-md bg-[#090d1a] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-4">
               <div className="flex justify-between items-center pb-3 border-b border-white/5">
                 <h3 className="text-md font-bold text-white">Edit SMM Provider #{selectedProviderForEdit.id}</h3>
@@ -5949,7 +6031,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
         {/* Edit Category Modal */}
         {editingCategory && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 sm:bg-black/80 sm:backdrop-blur-sm animate-fade-in">
             <div className="relative w-full max-w-md max-h-[90vh] overflow-y-auto p-6 bg-[#0e1325] border border-white/10 rounded-2xl shadow-2xl">
               <div className="flex items-center justify-between gap-3 mb-4">
                 <div className="flex items-center space-x-2.5 min-w-0">
@@ -6255,7 +6337,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 ) : (
                   <div ref={categoriesContainerRef} className="space-y-2 max-h-80 overflow-y-auto pr-1">
                     {filteredCategories.map((cat, catIdx) => {
-                      const serviceCount = services.filter((s) => s.categoryId === cat.id).length;
+                      const serviceCount = serviceCountByCategory.get(cat.id) || 0;
                       const isSelected = selectedCategoryIds.includes(cat.id);
                       const isHiddenCat = cat.status === 'inactive';
                       const isFirstCat = catIdx === 0;
@@ -6944,9 +7026,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                             </td>
                           </tr>
                         ) : (
-                          filteredServices.map((srv, srvIdx) => {
-                            const linkedProvider = providersList.find(p => p.id === srv.providerId);
-                            const catObj = categories.find(c => c.id === srv.categoryId);
+                          visibleAdminServices.map((srv, srvIdx) => {
+                            const linkedProvider = srv.providerId ? providerById.get(srv.providerId) : undefined;
+                            const catObj = categoryById.get(srv.categoryId);
                             const isSelected = selectedServiceIds.includes(srv.id);
                             const isFirstSrv = srvIdx === 0;
                             const isLastSrv = srvIdx === filteredServices.length - 1;
@@ -7177,6 +7259,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                       </tbody>
                     </table>
                   </div>
+                  {filteredServices.length > visibleAdminServices.length && (
+                    <div className="px-4 py-3 border-t border-white/5 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-gray-400">
+                        Showing {visibleAdminServices.length} of {filteredServices.length} services
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAdminServicesLimit(prev => prev + 40)}
+                        className="px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/30 text-purple-300 font-bold cursor-pointer transition-all"
+                      >
+                        Show More Services ({filteredServices.length - visibleAdminServices.length} remaining)
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="p-6 space-y-6">
@@ -7426,7 +7522,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
         {/* Service Edit Modal overlay */}
         {selectedServiceForEdit && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 sm:bg-black/75 sm:backdrop-blur-sm p-4">
             <div className="w-full max-w-lg bg-[#090d1a] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-200">
               <div className="flex justify-between items-center pb-3 border-b border-white/5">
                 <h3 className="text-md font-bold text-white">Edit Service Package #{selectedServiceForEdit.id}</h3>
@@ -7743,7 +7839,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
         {/* Quick Single-Service Discount Modal */}
         {quickDiscountService && (
-          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-black/85 sm:bg-black/75 sm:backdrop-blur-sm flex items-center justify-center p-4">
             <div className="w-full max-w-md glass-card rounded-2xl border border-emerald-500/30 p-6 space-y-5 shadow-2xl">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -8464,7 +8560,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
             {/* Blog Post Editor Drawer/Modal */}
             {blogEditorOpen && (
-              <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
+              <div className="fixed inset-0 bg-black/75 sm:bg-black/60 sm:backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in">
                 <div className="bg-[#090d1a] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-2xl flex flex-col">
                   {/* Header */}
                   <div className="p-6 border-b border-white/5 bg-white/5 flex justify-between items-center">
@@ -8623,7 +8719,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 </thead>
                 <tbody>
                   {logs.length > 0 ? (
-                    logs.map(log => (
+                    visibleAdminLogs.map(log => (
                       <tr key={log.id} className="border-b border-white/5 hover:bg-white/5 transition-colors text-sm">
                         <td className="px-6 py-4 font-mono text-gray-500">#{log.id}</td>
                         <td className="px-6 py-4 font-semibold text-white">{log.userEmail || 'System / Visitor'}</td>
@@ -8645,6 +8741,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 </tbody>
               </table>
             </div>
+            {logs.length > visibleAdminLogs.length && (
+              <div className="px-4 py-3 border-t border-white/5 flex items-center justify-between gap-2 text-xs">
+                <span className="text-gray-400">
+                  Showing {visibleAdminLogs.length} of {logs.length} logs
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAdminLogsLimit(prev => prev + 40)}
+                  className="px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/30 text-purple-300 font-bold cursor-pointer transition-all"
+                >
+                  Show More Logs ({logs.length - visibleAdminLogs.length} remaining)
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -11649,7 +11759,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
             </div>
 
             {/* Bottom Sticky Save Action Bar */}
-            <div className="glass-card p-6 rounded-2xl border border-white/5 flex justify-end items-center bg-gray-950/20 backdrop-blur-md">
+            <div className="glass-card p-6 rounded-2xl border border-white/5 flex justify-end items-center bg-gray-950/60 sm:bg-gray-950/20 sm:backdrop-blur-md">
               <button
                 type="button"
                 onClick={handleSaveSettings}
@@ -11684,7 +11794,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
         )}
         {/* Order Details & Provider Telemetry Modal (Requirement 3: View Details) */}
         {detailsModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 sm:bg-black/80 sm:backdrop-blur-sm animate-in fade-in duration-150">
             <div className="bg-[#0f172a] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
               {/* Modal Header */}
               <div className="p-5 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
@@ -11945,7 +12055,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
         {/* Saved Links Manager Modal */}
         {savedLinksModalOpen && (
-          <div className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-[105] bg-black/85 sm:bg-black/75 sm:backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150">
             <div className="bg-[#0f172a] border border-white/15 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
               <div className="p-4 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
                 <div className="flex items-center gap-2.5">

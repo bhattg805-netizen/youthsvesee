@@ -126,7 +126,7 @@ export const PopupNotificationModal: React.FC<PopupNotificationModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/60 backdrop-blur-[3px] animate-in fade-in duration-200"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/75 sm:bg-black/60 sm:backdrop-blur-[3px] animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label={title}

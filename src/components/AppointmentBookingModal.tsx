@@ -132,16 +132,16 @@ export const AppointmentBookingModal: React.FC<AppointmentBookingModalProps> = (
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 sm:bg-black/80 sm:backdrop-blur-md overflow-y-auto">
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 20 }}
           className="relative w-full max-w-2xl bg-gray-900 border border-indigo-500/30 rounded-3xl p-6 md:p-8 text-white shadow-2xl overflow-hidden my-8"
         >
-          {/* Ambient lighting */}
-          <div className="absolute top-0 right-0 w-72 h-72 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
-          <div className="absolute bottom-0 left-0 w-72 h-72 bg-blue-600/20 rounded-full blur-3xl pointer-events-none -ml-20 -mb-20" />
+          {/* Ambient lighting (desktop/tablet only) */}
+          <div className="hidden sm:block absolute top-0 right-0 w-72 h-72 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
+          <div className="hidden sm:block absolute bottom-0 left-0 w-72 h-72 bg-blue-600/20 rounded-full blur-3xl pointer-events-none -ml-20 -mb-20" />
 
           {/* Close button */}
           <button

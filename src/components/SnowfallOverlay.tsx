@@ -97,6 +97,11 @@ export function SnowfallOverlay() {
     if (typeof window === 'undefined') return;
     const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     if (motionQuery?.matches) return;
+    // Skip continuous full-screen canvas loop on phones / touch devices to prevent hanging & overheating
+    const isTouchOrMobile =
+      window.innerWidth < 768 ||
+      window.matchMedia?.('(pointer: coarse)').matches === true;
+    if (isTouchOrMobile) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -112,32 +117,28 @@ export function SnowfallOverlay() {
     let flakes: Snowflake[] = [];
     let destroyed = false;
     let lastDrawTime = 0;
-    let isMobile = width < 640;
+    let isMobile = width < 768;
 
     const computeFlakeCount = (w: number) => {
-      if (w < 640) return 34;
-      if (w < 1024) return 46;
-      return 64;
+      if (w < 1024) return 28;
+      return 48;
     };
 
     const resize = () => {
       width = window.innerWidth;
       height = window.innerHeight;
-      isMobile = width < 640;
-      const dpr = isMobile
-        ? Math.min(window.devicePixelRatio || 1, 1.25)
-        : Math.min(window.devicePixelRatio || 1, 1.5);
+      isMobile = width < 768;
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const targetCount = computeFlakeCount(width);
+      const targetCount = isMobile ? 0 : computeFlakeCount(width);
       if (flakes.length < targetCount) {
         while (flakes.length < targetCount) {
           const flake = createFlake(width, height, true);
-          if (isMobile) flake.isCrystal = false;
           flakes.push(flake);
         }
       } else if (flakes.length > targetCount) {
@@ -147,6 +148,10 @@ export function SnowfallOverlay() {
 
     const renderFrame = (timestamp: number) => {
       if (destroyed) return;
+      if (lastDrawTime && timestamp - lastDrawTime < 26) {
+        rafId = window.requestAnimationFrame(renderFrame);
+        return;
+      }
       const rawDt = lastDrawTime ? (timestamp - lastDrawTime) / 16.667 : 1;
       const dt = Math.min(Math.max(rawDt, 0.25), 2.5);
       lastDrawTime = timestamp;

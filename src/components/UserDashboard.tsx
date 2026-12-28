@@ -791,7 +791,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       } catch (err) {
         // Silent background polling
       }
-    }, 10000);
+    }, 20000);
 
     return () => clearInterval(pollInterval);
   }, [token, activeTab]);
@@ -3578,7 +3578,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         <h2 className="text-lg sm:text-xl font-black tracking-tight">Order History & Live Delivery Tracker</h2>
                         {(orderCounts.pending + orderCounts.processing) > 0 && (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 sm:animate-ping" />
                             <span>LIVE · {orderCounts.pending + orderCounts.processing} Active</span>
                           </span>
                         )}
@@ -3761,7 +3761,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 </h3>
                                 {ord.providerOrderId && !ord.providerOrderId.startsWith('FAILED:') && !ord.providerOrderId.startsWith('QUEUED:') ? (
                                   <span className="px-2.5 py-0.5 text-[10px] font-mono font-bold rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center space-x-1 shrink-0 shadow-xs" title={`Connected to SMM API Provider (${ord.providerName || 'Provider'})`}>
-                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 sm:animate-pulse"></span>
                                     <span>Provider Connected: #{ord.providerOrderId}</span>
                                   </span>
                                 ) : (ord.providerOrderId?.startsWith('FAILED:') || ord.providerOrderId?.startsWith('QUEUED:')) ? (
@@ -3847,7 +3847,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                 <span className={`w-2 h-2 rounded-full shrink-0 ${
                                   ord.normStatus === 'completed' ? (isDarkMode ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-emerald-500') :
                                   ord.normStatus === 'pending' ? 'bg-amber-500' :
-                                  ord.normStatus === 'processing' || ord.normStatus === 'inprogress' ? 'bg-blue-500 animate-pulse' :
+                                  ord.normStatus === 'processing' || ord.normStatus === 'inprogress' ? 'bg-blue-500 sm:animate-pulse' :
                                   'bg-red-500'
                                 }`} />
                                 <span className="capitalize">{ord.normStatus === 'inprogress' ? 'In Progress' : ord.normStatus}</span>
@@ -3940,7 +3940,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               }`}
                             >
                               {(ord.normStatus === 'pending' || ord.normStatus === 'processing') ? (
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 sm:animate-ping" />
                               ) : (
                                 <Activity className="w-3.5 h-3.5 text-emerald-500" />
                               )}
