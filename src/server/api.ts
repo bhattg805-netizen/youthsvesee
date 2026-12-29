@@ -7571,70 +7571,114 @@ router.get('/admin/users', requireAdmin, async (req: AuthRequest, res) => {
   }
 });
 
-// Admin: Update User Balance Manually
+// Admin: Update User Balance Manually (add / deduct / set)
 router.post('/admin/users/:id/balance', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    const userId = parseInt(req.params.id);
-    const { amount, action } = req.body;
-
-    const amt = parseFloat(amount);
-    if (isNaN(amt)) return res.status(400).json({ error: 'Invalid amount' });
-
-    const targetUser = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-    if (!targetUser.length) {
-      return res.status(404).json({ error: 'User not found' });
+    const userId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(userId) || userId <= 0) {
+      return res.status(400).json({ error: 'Invalid user ID.' });
     }
-    const currentBalance = targetUser[0].balance || 0;
+    const { amount, action } = req.body || {};
+    const normalizedAction = action === 'add' || action === 'deduct' || action === 'set' ? action : 'set';
 
-    let newBalance = currentBalance;
-    let fundsAddedAmount = 0;
+    const amt = parseFloat(String(amount));
+    if (!Number.isFinite(amt)) {
+      return res.status(400).json({ error: 'Invalid amount.' });
+    }
+    if ((normalizedAction === 'add' || normalizedAction === 'deduct') && amt <= 0) {
+      return res.status(400).json({ error: 'Amount must be greater than 0.' });
+    }
+    if (normalizedAction === 'set' && amt < 0) {
+      return res.status(400).json({ error: 'Balance cannot be negative.' });
+    }
 
-    if (action === 'add') {
-      newBalance = currentBalance + amt;
-      fundsAddedAmount = amt;
+    const roundMoney = (n: number) => Math.max(0, Math.round(n * 10000) / 10000);
 
-      await db
+    const txResult = await db.transaction(async (tx) => {
+      const targetUser = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
+      if (!targetUser.length) {
+        return { errorStatus: 404, error: 'User not found' } as const;
+      }
+      const currentBalance = Number(targetUser[0].balance || 0);
+      let newBalance = currentBalance;
+      let fundsAddedAmount = 0;
+
+      if (normalizedAction === 'add') {
+        newBalance = roundMoney(currentBalance + amt);
+        fundsAddedAmount = amt;
+      } else if (normalizedAction === 'deduct') {
+        if (amt > currentBalance + 0.00001) {
+          return {
+            errorStatus: 400,
+            error: `Cannot deduct ₹${amt.toFixed(2)}. User only has ₹${currentBalance.toFixed(2)} in wallet.`,
+          } as const;
+        }
+        newBalance = roundMoney(currentBalance - amt);
+      } else {
+        newBalance = roundMoney(amt);
+        if (newBalance > currentBalance) {
+          fundsAddedAmount = roundMoney(newBalance - currentBalance);
+        }
+      }
+
+      await tx
         .update(users)
         .set({ balance: newBalance })
         .where(eq(users.id, userId));
 
-      await logActivity(req.user?.id || null, 'Admin Balance Add', `Added ₹${amt.toFixed(2)} to user ID: ${userId} balance (New balance: ₹${newBalance.toFixed(2)})`, req.ip);
+      return { newBalance, fundsAddedAmount, currentBalance } as const;
+    });
+
+    if ('errorStatus' in txResult) {
+      return res.status(txResult.errorStatus).json({ error: txResult.error });
+    }
+
+    const { newBalance, fundsAddedAmount } = txResult;
+
+    if (normalizedAction === 'add') {
+      await logActivity(
+        req.user?.id || null,
+        'Admin Balance Add',
+        `Added ₹${amt.toFixed(2)} to user ID: ${userId} balance (New balance: ₹${newBalance.toFixed(2)})`,
+        req.ip
+      );
+    } else if (normalizedAction === 'deduct') {
+      await logActivity(
+        req.user?.id || null,
+        'Admin Balance Deduct',
+        `Deducted ₹${amt.toFixed(2)} from user ID: ${userId} balance (New balance: ₹${newBalance.toFixed(2)})`,
+        req.ip
+      );
     } else {
-      newBalance = amt;
-      if (amt > currentBalance) {
-        fundsAddedAmount = amt - currentBalance;
-      }
-
-      await db
-        .update(users)
-        .set({ balance: amt })
-        .where(eq(users.id, userId));
-
-      await logActivity(req.user?.id || null, 'Admin Balance Update', `Updated user ID: ${userId} balance to ₹${amt.toFixed(2)}`, req.ip);
+      await logActivity(
+        req.user?.id || null,
+        'Admin Balance Update',
+        `Updated user ID: ${userId} balance to ₹${newBalance.toFixed(2)}`,
+        req.ip
+      );
     }
 
     // When funds are added by admin, record in payments table so it properly counts in "Today's Fund Added" and "Wallet Deposits"
     if (fundsAddedAmount > 0) {
+      const txnId = `ADM-CREDIT-${userId}-${Date.now()}`;
       await db.insert(payments).values({
         userId,
         amount: fundsAddedAmount,
         paymentMethod: 'Manual (Admin Credit)',
-        transactionId: `ADM-CREDIT-${userId}-${Date.now()}`,
+        transactionId: txnId,
         status: 'completed',
       });
       await syncPaymentToSupabase({
         userId,
         amount: fundsAddedAmount,
         paymentMethod: 'Manual (Admin Credit)',
-        transactionId: `ADM-CREDIT-${userId}-${Date.now()}`,
+        transactionId: txnId,
         status: 'completed',
       });
     }
     await syncUserBalanceToSupabase(userId, newBalance);
 
-    const [updatedUser] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-
-    res.json({ success: true });
+    res.json({ success: true, balance: newBalance });
   } catch (error) {
     console.error('Failed to update balance:', error);
     res.status(500).json({ error: 'Failed to update balance.' });

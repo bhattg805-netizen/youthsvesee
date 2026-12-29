@@ -601,7 +601,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   // Users balance/status action state
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [balanceInput, setBalanceInput] = useState('');
-  const [balanceAction, setBalanceAction] = useState<'add' | 'set'>('add');
+  const [balanceAction, setBalanceAction] = useState<'add' | 'deduct' | 'set'>('add');
 
   // Specific user full order history & lifetime spending modal state
   const [viewingUserOrders, setViewingUserOrders] = useState<User | null>(null);
@@ -3035,10 +3035,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     }
   };
 
-  // Update User Balance Manually
+  // Update User Balance Manually (Add / Deduct / Set)
   const handleUpdateBalance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUser || !balanceInput) return;
+    const parsedAmt = parseFloat(balanceInput);
+    const currentBal = Number(selectedUser.balance) || 0;
+    if (!Number.isFinite(parsedAmt)) {
+      showError('Please enter a valid amount.');
+      return;
+    }
+    if ((balanceAction === 'add' || balanceAction === 'deduct') && parsedAmt <= 0) {
+      showError('Amount must be greater than 0.');
+      return;
+    }
+    if (balanceAction === 'deduct' && parsedAmt > currentBal + 0.00001) {
+      showError(`Cannot deduct ₹${parsedAmt.toFixed(2)}. User only has ₹${currentBal.toFixed(2)}.`);
+      return;
+    }
+    if (balanceAction === 'set' && parsedAmt < 0) {
+      showError('Balance cannot be negative.');
+      return;
+    }
     try {
       const res = await fetch(`/api/admin/users/${selectedUser.id}/balance`, {
         method: 'POST',
@@ -3046,13 +3064,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ 
-          amount: parseFloat(balanceInput),
-          action: balanceAction
+        body: JSON.stringify({
+          amount: parsedAmt,
+          action: balanceAction,
         }),
       });
       if (res.ok) {
-        showSuccess(balanceAction === 'add' ? 'Funds added successfully.' : 'User balance updated.');
+        if (balanceAction === 'add') {
+          showSuccess(`₹${parsedAmt.toFixed(2)} added successfully.`);
+        } else if (balanceAction === 'deduct') {
+          showSuccess(`₹${parsedAmt.toFixed(2)} deducted from user wallet.`);
+        } else {
+          showSuccess('User balance updated.');
+        }
         setSelectedUser(null);
         setBalanceInput('');
         fetchAdminData();
@@ -4517,21 +4541,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   </div>
                 </div>
 
-                {/* Toggle between ADD and SET */}
-                <div className="flex bg-[#030712] p-1 rounded-xl border border-white/5">
+                {/* Toggle between ADD, DEDUCT, and SET */}
+                <div className="flex bg-[#030712] p-1 rounded-xl border border-white/5 gap-1">
                   <button
                     type="button"
                     onClick={() => {
                       setBalanceAction('add');
                       setBalanceInput('');
                     }}
-                    className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${
+                    className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
                       balanceAction === 'add'
-                        ? 'bg-purple-600 text-white shadow'
+                        ? 'bg-emerald-600 text-white shadow'
                         : 'text-gray-400 hover:text-white'
                     }`}
                   >
-                    Add Funds (+)
+                    Add (+)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBalanceAction('deduct');
+                      setBalanceInput('');
+                    }}
+                    className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                      balanceAction === 'deduct'
+                        ? 'bg-rose-600 text-white shadow'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    Deduct (-)
                   </button>
                   <button
                     type="button"
@@ -4539,13 +4577,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                       setBalanceAction('set');
                       setBalanceInput(String(selectedUser.balance ?? '0'));
                     }}
-                    className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all ${
+                    className={`flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
                       balanceAction === 'set'
                         ? 'bg-purple-600 text-white shadow'
                         : 'text-gray-400 hover:text-white'
                     }`}
                   >
-                    Set Wallet Balance (=)
+                    Set (=)
                   </button>
                 </div>
 
@@ -4554,15 +4592,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                     <input
                       type="number"
                       step="0.01"
-                      placeholder={balanceAction === 'add' ? 'Enter amount to add (e.g. 500)' : 'Set exact balance (e.g. 1500)'}
+                      min={balanceAction === 'set' ? '0' : '0.01'}
+                      max={balanceAction === 'deduct' ? String(Math.max(0, Number(selectedUser.balance) || 0)) : undefined}
+                      placeholder={
+                        balanceAction === 'add'
+                          ? 'Amount to add (e.g. 500)'
+                          : balanceAction === 'deduct'
+                          ? 'Amount to deduct (e.g. 50)'
+                          : 'Set exact balance (e.g. 1500)'
+                      }
                       value={balanceInput}
                       onChange={(e) => setBalanceInput(e.target.value)}
                       className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-[#030712] border border-white/10 text-white focus:outline-none placeholder-gray-500 text-xs"
                       required
                     />
                     <div className="flex gap-2">
-                      <button type="submit" className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-bold transition-all whitespace-nowrap">
-                        {balanceAction === 'add' ? 'Add Funds' : 'Set Balance'}
+                      <button
+                        type="submit"
+                        className={`flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer text-white ${
+                          balanceAction === 'deduct'
+                            ? 'bg-rose-600 hover:bg-rose-500'
+                            : balanceAction === 'add'
+                            ? 'bg-emerald-600 hover:bg-emerald-500'
+                            : 'bg-purple-600 hover:bg-purple-500'
+                        }`}
+                      >
+                        {balanceAction === 'add' ? 'Add Funds' : balanceAction === 'deduct' ? 'Deduct Funds' : 'Set Balance'}
                       </button>
                       <button
                         type="button"
@@ -4570,7 +4625,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           setSelectedUser(null);
                           setBalanceInput('');
                         }}
-                        className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-white/5 text-xs text-gray-300 hover:bg-white/10"
+                        className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-white/5 text-xs text-gray-300 hover:bg-white/10 cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -4583,6 +4638,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         ₹{((Number(selectedUser.balance) || 0) + parseFloat(balanceInput)).toFixed(2)}
                       </strong>
                     </p>
+                  )}
+                  {balanceAction === 'deduct' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      {balanceInput && !isNaN(parseFloat(balanceInput)) ? (
+                        parseFloat(balanceInput) > (Number(selectedUser.balance) || 0) + 0.00001 ? (
+                          <span className="text-rose-400 font-semibold">
+                            Amount exceeds wallet balance (₹{(Number(selectedUser.balance) || 0).toFixed(2)})
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">
+                            New balance will be:{' '}
+                            <strong className="text-rose-400 font-mono">
+                              ₹{Math.max(0, (Number(selectedUser.balance) || 0) - parseFloat(balanceInput)).toFixed(2)}
+                            </strong>
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-gray-500">Available to deduct: ₹{(Number(selectedUser.balance) || 0).toFixed(2)}</span>
+                      )}
+                      {(Number(selectedUser.balance) || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setBalanceInput(String(Number(selectedUser.balance || 0).toFixed(2)))}
+                          className="text-rose-400 hover:text-rose-300 font-bold underline cursor-pointer"
+                        >
+                          Full Balance
+                        </button>
+                      )}
+                    </div>
                   )}
                 </form>
               </div>
@@ -4781,9 +4865,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                             </button>
                             <button
                               onClick={() => { setSelectedUser(u); setBalanceAction('add'); setBalanceInput(''); }}
-                              className="px-2.5 py-1.5 rounded-lg bg-purple-600/20 text-purple-400 hover:bg-purple-600/30 text-xs font-bold cursor-pointer"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 border border-emerald-500/20 text-xs font-bold cursor-pointer"
                             >
-                              Add Funds
+                              + Add
+                            </button>
+                            <button
+                              onClick={() => { setSelectedUser(u); setBalanceAction('deduct'); setBalanceInput(''); }}
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 border border-rose-500/20 text-xs font-bold cursor-pointer"
+                              title={`Deduct funds from ${u.email}`}
+                            >
+                              - Deduct
                             </button>
                             <button
                               onClick={() => handleToggleUserStatus(u.id, u.status)}
