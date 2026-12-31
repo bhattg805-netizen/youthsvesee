@@ -43,6 +43,25 @@ const LoginPlatformMarquee = lazy(() =>
   import('./LoginPlatformMarquee.tsx').then((m) => ({ default: m.LoginPlatformMarquee }))
 );
 
+type PublicCurrencyCode = 'INR' | 'USD' | 'EUR' | 'PKR';
+
+const PUBLIC_CURRENCY_SYMBOLS: Record<PublicCurrencyCode, string> = {
+  INR: '₹',
+  USD: '$',
+  EUR: '€',
+  PKR: '₨',
+};
+
+const readStoredCurrency = (): PublicCurrencyCode => {
+  try {
+    const saved = localStorage.getItem('smm_currency');
+    if (saved === 'INR' || saved === 'USD' || saved === 'EUR' || saved === 'PKR') {
+      return saved;
+    }
+  } catch (_) {}
+  return 'INR';
+};
+
 function getInitialPublicRouteState() {
   const base = {
     services: false,
@@ -185,8 +204,37 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [currency, setCurrency] = useState<PublicCurrencyCode>(readStoredCurrency);
 
   const loginConfig = useMemo(() => parseLoginPageConfig(publicSettings), [publicSettings]);
+
+  const currencyRates = useMemo<Record<PublicCurrencyCode, number>>(
+    () => ({
+      INR: 1.0,
+      USD: Number(publicSettings?.inrToUsdRate) || 0.012,
+      EUR: Number(publicSettings?.inrToEurRate) || 0.011,
+      PKR: Number(publicSettings?.inrToPkrRate) || 3.32,
+    }),
+    [publicSettings?.inrToUsdRate, publicSettings?.inrToEurRate, publicSettings?.inrToPkrRate]
+  );
+
+  const handleCurrencyChange = (next: PublicCurrencyCode) => {
+    setCurrency(next);
+    try {
+      localStorage.setItem('smm_currency', next);
+    } catch (_) {}
+  };
+
+  const formatServicePrice = (val: number | string | undefined): string => {
+    const num = Number(val) || 0;
+    const rate = currencyRates[currency] || 1.0;
+    const converted = num * rate;
+    const locale = currency === 'PKR' ? 'en-PK' : currency === 'INR' ? 'en-IN' : 'en-US';
+    return `${PUBLIC_CURRENCY_SYMBOLS[currency]} ${converted.toLocaleString(locale, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  };
 
   useEffect(() => {
     const applyPublicData = (data?: Record<string, any> | null) => {
@@ -209,6 +257,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
     fetchPublicSettings().then(applyPublicData);
 
     const handleSettingsUpdated = () => {
+      setCurrency(readStoredCurrency());
       try {
         const stored = localStorage.getItem('youthsmm_public_settings');
         if (stored) applyPublicData(JSON.parse(stored));
@@ -1039,6 +1088,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <select
+                    aria-label="Select currency"
+                    value={currency}
+                    onChange={(e) => handleCurrencyChange(e.target.value as PublicCurrencyCode)}
+                    className="px-3 py-2.5 rounded-xl bg-[#FAF7EE] border border-[#EAE3D2] text-stone-800 text-xs font-bold cursor-pointer focus:outline-none focus:border-red-500 min-h-[40px]"
+                  >
+                    <option value="INR">INR (₹)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="PKR">PKR (₨)</option>
+                  </select>
                   <a
                     href="/login"
                     onClick={(e) => {
@@ -1047,7 +1107,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
                       setAuthMode('signin');
                       setIsLoginRoute(true);
                     }}
-                    className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all shadow-sm"
+                    className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all shadow-sm whitespace-nowrap"
                   >
                     Sign In to Order
                   </a>
@@ -1107,12 +1167,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
                                       {formatDiscountLabel(srv.discountPercent)}
                                     </span>
                                     <span className="text-[11px] font-mono text-stone-400 line-through tabular-nums">
-                                      ${srv.pricePerThousand.toFixed(2)}
+                                      {formatServicePrice(srv.pricePerThousand)}
                                     </span>
                                   </>
                                 )}
                                 <span className="text-sm font-mono font-bold text-emerald-600 tabular-nums">
-                                  ${getDiscountedRate(srv.pricePerThousand, srv.discountPercent).toFixed(2)} / 1K
+                                  {formatServicePrice(getDiscountedRate(srv.pricePerThousand, srv.discountPercent))} / 1K
                                 </span>
                               </div>
                             </div>
@@ -1162,13 +1222,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
                                           {formatDiscountLabel(srv.discountPercent)}
                                         </span>
                                         <span className="text-[11px] text-stone-400 line-through font-semibold">
-                                          ${srv.pricePerThousand.toFixed(2)}
+                                          {formatServicePrice(srv.pricePerThousand)}
                                         </span>
                                       </div>
-                                      <span>${getDiscountedRate(srv.pricePerThousand, srv.discountPercent).toFixed(2)}</span>
+                                      <span>{formatServicePrice(getDiscountedRate(srv.pricePerThousand, srv.discountPercent))}</span>
                                     </div>
                                   ) : (
-                                    `$${srv.pricePerThousand.toFixed(2)}`
+                                    formatServicePrice(srv.pricePerThousand)
                                   )}
                                 </td>
                                 <td className="px-4 py-3 text-center text-stone-500 font-mono tabular-nums">
