@@ -107,6 +107,50 @@ interface AdminDashboardProps {
   onLoginAsUser?: (targetToken: string, targetUser: User) => void;
 }
 
+const normalizeIpForDisplay = (rawToken: string): string => {
+  let ip = rawToken.trim();
+  if (!ip) return '';
+  if (ip.startsWith('[')) {
+    const closeIdx = ip.indexOf(']');
+    if (closeIdx > 0) ip = ip.slice(1, closeIdx);
+  } else if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(ip)) {
+    ip = ip.slice(0, ip.lastIndexOf(':'));
+  }
+  ip = ip.replace(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i, '$1');
+  return ip.toLowerCase();
+};
+
+const getIpDedupeKey = (ip: string): string => {
+  if (!ip.includes(':')) return ip;
+  const zoneIdx = ip.indexOf('%');
+  const bare = zoneIdx >= 0 ? ip.slice(0, zoneIdx) : ip;
+  const zone = zoneIdx >= 0 ? ip.slice(zoneIdx) : '';
+  const halves = bare.split('::');
+  if (halves.length > 2) return ip;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (missing < 0) return ip;
+  const full = [...left, ...Array(missing).fill('0'), ...right];
+  if (full.length !== 8 || full.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return ip;
+  return full.map((g) => g.padStart(4, '0')).join(':') + zone;
+};
+
+const formatUniqueIps = (rawIp?: string | null): string => {
+  if (!rawIp) return '';
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const part of rawIp.split(/[,\s]+/)) {
+    const cleaned = normalizeIpForDisplay(part);
+    if (!cleaned) continue;
+    const key = getIpDedupeKey(cleaned);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(cleaned);
+  }
+  return unique.join(', ');
+};
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUserView, onRefreshProfile, onLoginAsUser }) => {
   const [activeTab, setActiveTab] = useState('stats');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -4932,8 +4976,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                 })}
                               </div>
                               {u.lastIp && (
-                                <div className="text-[10px] font-mono text-gray-400 pl-3.5">
-                                  IP: {u.lastIp}
+                                <div className="text-[10px] font-mono tabular-nums text-gray-400 pl-3.5">
+                                  IP: {formatUniqueIps(u.lastIp)}
                                 </div>
                               )}
                             </div>
@@ -9039,7 +9083,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           </span>
                         </td>
                         <td className="px-6 py-4 font-mono text-xs text-gray-300 max-w-sm truncate">{log.details}</td>
-                        <td className="px-6 py-4 font-mono text-xs text-gray-400">{log.ipAddress}</td>
+                        <td className="px-6 py-4 font-mono tabular-nums text-xs text-gray-400">{formatUniqueIps(log.ipAddress)}</td>
                         <td className="px-6 py-4 text-xs text-gray-500">{new Date(log.createdAt).toLocaleString()}</td>
                       </tr>
                     ))
