@@ -67,6 +67,7 @@ import {
   BookmarkCheck,
   Copy,
   Check,
+  Crown,
 } from 'lucide-react';
 import { User, Category, Service, Order, Ticket as TicketType, Coupon, Announcement, ActivityLog, Appointment } from '../types.ts';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
@@ -239,6 +240,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   const [togglingCategoryId, setTogglingCategoryId] = useState<number | null>(null);
   const [bulkTogglingCategories, setBulkTogglingCategories] = useState(false);
   const [togglingServiceId, setTogglingServiceId] = useState<number | null>(null);
+  const [proServiceIds, setProServiceIds] = useState<number[]>([]);
+  const [togglingProServiceId, setTogglingProServiceId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    fetch(getApiUrl('/api/admin/pro-services'), {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.proServiceIds)) {
+          setProServiceIds(data.proServiceIds);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   // SMM Services Search & Bulk Delete States
   const [serviceSearchQuery, setServiceSearchQuery] = useState('');
@@ -2172,6 +2194,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       showError('Network error while updating service visibility.');
     } finally {
       setTogglingServiceId(null);
+    }
+  };
+
+  // Toggle single Service in Pro Only (Best Services) list
+  const handleToggleServicePro = async (srv: Service) => {
+    if (togglingProServiceId === srv.id) return;
+    const isCurrentlyPro = proServiceIds.includes(srv.id);
+    const nextIsPro = !isCurrentlyPro;
+    const prevIds = proServiceIds;
+    setTogglingProServiceId(srv.id);
+    setProServiceIds(nextIsPro ? Array.from(new Set([...prevIds, srv.id])) : prevIds.filter((id) => id !== srv.id));
+    try {
+      const res = await fetch(getApiUrl(`/api/admin/services/${srv.id}/pro`), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ isPro: nextIsPro }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data.proServiceIds)) {
+          setProServiceIds(data.proServiceIds);
+        }
+        invalidatePublicSettingsClientCache();
+        showSuccess(
+          nextIsPro
+            ? `Service #${srv.id} added to Pro Only.`
+            : `Service #${srv.id} removed from Pro Only.`
+        );
+      } else {
+        setProServiceIds(prevIds);
+        const err = await res.json().catch(() => ({}));
+        showError(err.error || 'Failed to update Pro service.');
+      }
+    } catch {
+      setProServiceIds(prevIds);
+      showError('Network error while updating Pro service.');
+    } finally {
+      setTogglingProServiceId(null);
     }
   };
 
@@ -7206,6 +7269,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                 <td className="px-6 py-4 min-w-[240px]">
                                   <div className={`font-semibold leading-snug break-words ${srv.status === 'inactive' ? 'text-gray-400 line-through decoration-amber-500/60' : 'text-white'}`}>{srv.name}</div>
                                   <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                    {proServiceIds.includes(srv.id) && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black uppercase tracking-wider">
+                                        <Crown className="w-2.5 h-2.5" />
+                                        Pro
+                                      </span>
+                                    )}
                                     {srv.status === 'inactive' && (
                                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-bold uppercase tracking-wider">
                                         <EyeOff className="w-2.5 h-2.5" />
@@ -7294,6 +7363,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                           ? `${clampDiscountPercent(srv.discountPercent)}%`
                                           : 'Off'}
                                       </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={togglingProServiceId === srv.id}
+                                      onClick={() => handleToggleServicePro(srv)}
+                                      title={proServiceIds.includes(srv.id) ? 'Remove from Pro Only best services' : 'Mark as Pro Only (best service)'}
+                                      className={`px-2 py-1 text-xs rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1 border disabled:opacity-50 ${
+                                        proServiceIds.includes(srv.id)
+                                          ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                                          : 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/25'
+                                      }`}
+                                    >
+                                      <Crown className="w-3 h-3" />
+                                      <span>Pro</span>
                                     </button>
                                     <button
                                       type="button"

@@ -482,6 +482,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
   // Order & UI Form States
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
+  const [proOnly, setProOnly] = useState<boolean>(false);
   const [newOrder, setNewOrder] = useState({ categoryId: '', serviceId: '', link: '', quantity: '' });
   const [placedOrderConfirmation, setPlacedOrderConfirmation] = useState<{
     id: number;
@@ -1518,20 +1519,76 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     return filteredCategories.filter(c => c.name.toLowerCase().includes(q));
   }, [filteredCategories, deferredCategorySearchQuery]);
 
-  // Filtered services for new order (strictly restricted to selectedPlatform when a platform is active)
-  const availableServices = useMemo(() => {
+  // Admin-curated Pro / Best service IDs (from publicSettings.proServiceIds)
+  const adminProServiceIdSet = useMemo(() => {
+    const raw = publicSettings?.proServiceIds;
+    if (!raw) return new Set<number>();
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!Array.isArray(parsed)) return new Set<number>();
+      return new Set<number>(
+        parsed.map((v: any) => Number(v)).filter((n: number) => Number.isFinite(n) && n > 0)
+      );
+    } catch {
+      return new Set<number>();
+    }
+  }, [publicSettings?.proServiceIds]);
+
+  const isProService = useCallback(
+    (s: Service) => {
+      if (adminProServiceIdSet.size > 0) {
+        return adminProServiceIdSet.has(Number(s.id));
+      }
+      const catName = categoryByIdMap.get(String(s.categoryId))?.name || '';
+      const haystack = `${s.name || ''} ${catName}`.toLowerCase();
+      return /\b(pro|vip|best|premium|recommended|non[\s-]?drop|no[\s-]?drop|lifetime|guaranteed|ultra|fastest|real|hq|high[\s-]?quality|instant|top)\b/.test(
+        haystack
+      );
+    },
+    [adminProServiceIdSet, categoryByIdMap]
+  );
+
+  // Filtered services for new order (strictly restricted to selectedPlatform when active, plus Pro only toggle)
+  const { availableServices, showingGlobalProFallback, proServicesCount } = useMemo(() => {
+    const platformServices =
+      selectedPlatform !== 'All'
+        ? services.filter((s) => isServiceInPlatform(s, selectedPlatform))
+        : services;
+
+    let baseList = platformServices;
     if (newOrder.categoryId) {
       const catServices = servicesByCategoryId.get(String(newOrder.categoryId)) || [];
-      if (selectedPlatform !== 'All') {
-        return catServices.filter(s => isServiceInPlatform(s, selectedPlatform));
-      }
-      return catServices;
+      baseList =
+        selectedPlatform !== 'All'
+          ? catServices.filter((s) => isServiceInPlatform(s, selectedPlatform))
+          : catServices;
     }
-    if (selectedPlatform !== 'All') {
-      return services.filter(s => isServiceInPlatform(s, selectedPlatform));
+
+    const baseProList = baseList.filter(isProService);
+    const platformProList = platformServices.filter(isProService);
+
+    if (!proOnly) {
+      return {
+        availableServices: baseList,
+        showingGlobalProFallback: false,
+        proServicesCount: baseProList.length > 0 ? baseProList.length : platformProList.length,
+      };
     }
-    return services;
-  }, [services, servicesByCategoryId, newOrder.categoryId, selectedPlatform, isServiceInPlatform]);
+
+    if (baseProList.length > 0) {
+      return {
+        availableServices: baseProList,
+        showingGlobalProFallback: false,
+        proServicesCount: baseProList.length,
+      };
+    }
+
+    return {
+      availableServices: platformProList,
+      showingGlobalProFallback: Boolean(newOrder.categoryId && platformProList.length > 0),
+      proServicesCount: platformProList.length,
+    };
+  }, [services, servicesByCategoryId, newOrder.categoryId, selectedPlatform, isServiceInPlatform, proOnly, isProService]);
 
   const displayedServices = useMemo(() => {
     const trimmed = deferredServiceSearchQuery.trim();
@@ -2942,9 +2999,44 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                   {/* Step 3: Service Dropdown */}
                   <div ref={serviceDropdownRef} className={`relative ${isServiceDropdownOpen ? 'z-30' : 'z-10'}`}>
-                    <label className={`block text-[11px] font-extrabold uppercase tracking-wider mb-2 ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>
-                      Step 3: Service
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <label className={`block text-[11px] font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>
+                        Step 3: Service
+                      </label>
+                      <button
+                        type="button"
+                        aria-pressed={proOnly}
+                        onClick={() => {
+                          const nextPro = !proOnly;
+                          setProOnly(nextPro);
+                          setServiceDropdownLimit(40);
+                          setServiceSearchQuery('');
+                          if (nextPro) {
+                            setIsServiceDropdownOpen(true);
+                            setIsCategoryDropdownOpen(false);
+                            setIsQuickSearchOpen(false);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer active:scale-95 shadow-xs ${
+                          proOnly
+                            ? 'bg-amber-500 hover:bg-amber-600 text-white ring-2 ring-amber-400/50 shadow-amber-500/30'
+                            : isDarkMode
+                            ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                            : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-300'
+                        }`}
+                        title={proOnly ? 'Showing Pro / Best services only (click to show all)' : 'Filter to best Pro services only'}
+                      >
+                        <Crown className={`w-3.5 h-3.5 ${proOnly ? 'fill-current' : ''}`} />
+                        <span>Pro only</span>
+                        {proServicesCount > 0 && (
+                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
+                            proOnly ? 'bg-white/25 text-white' : isDarkMode ? 'bg-amber-500/20 text-amber-200' : 'bg-amber-200/70 text-amber-800'
+                          }`}>
+                            {proServicesCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
                     <button
                       type="button"
                       disabled={availableServices.length === 0}
@@ -2954,7 +3046,11 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                         setIsQuickSearchOpen(false);
                       }}
                       className={`w-full px-4 py-3.5 rounded-2xl border text-sm font-semibold flex items-center justify-between transition-all cursor-pointer shadow-xs disabled:opacity-60 ${
-                        isDarkMode
+                        proOnly
+                          ? isDarkMode
+                            ? 'bg-[#141414] border-amber-500/60 text-white hover:border-amber-400'
+                            : 'bg-amber-50/40 border-amber-400 text-stone-900 hover:border-amber-500'
+                          : isDarkMode
                           ? 'bg-[#141414] border-[#2A2A2A] text-white hover:border-[#FF3030]/50'
                           : 'bg-[#FAF7EE] border-[#EAE3D2] text-stone-900 hover:border-[#D8CEB8] hover:bg-[#F5F0E4]'
                       }`}
@@ -3024,16 +3120,37 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             />
                           </div>
                         )}
+                        {showingGlobalProFallback && (
+                          <div className={`px-3 py-1.5 text-[11px] font-bold flex items-center gap-1.5 border-b ${
+                            isDarkMode
+                              ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}>
+                            <Crown className="w-3 h-3 shrink-0" />
+                            <span>Showing best Pro services across all categories</span>
+                          </div>
+                        )}
                         <div className="max-h-60 sm:max-h-72 overflow-y-auto overscroll-contain p-1.5 pb-2 space-y-1">
                           {displayedServices.length === 0 ? (
                             <div className="py-6 text-center text-xs text-gray-400 flex flex-col items-center justify-center space-y-1">
-                              <span>No services available yet</span>
-                              <span className="text-[11px] text-gray-500">Services will appear here once added by Admin</span>
+                              <span>{proOnly ? 'No Pro services found matching your filter' : 'No services available yet'}</span>
+                              {proOnly ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setProOnly(false)}
+                                  className="mt-1 text-[11px] font-bold text-amber-500 hover:underline cursor-pointer"
+                                >
+                                  Show all services
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-gray-500">Services will appear here once added by Admin</span>
+                              )}
                             </div>
                           ) : (
                             <>
                               {displayedServices.slice(0, serviceDropdownLimit).map((s) => {
                                 const isSrvSelected = String(s.id) === String(newOrder.serviceId);
+                                const isSrvPro = isProService(s);
                                 return (
                                   <button
                                     key={s.id}
@@ -3058,6 +3175,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                                     <div className="min-w-0 flex-1">
                                       <span className="font-bold block break-words leading-snug text-xs sm:text-[13px]">
                                         #{s.id} - {s.name}
+                                        {isSrvPro && (
+                                          <span className={`inline-flex items-center gap-0.5 ml-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase align-middle ${
+                                            isSrvSelected
+                                              ? 'bg-amber-400 text-stone-900'
+                                              : 'bg-amber-500/20 text-amber-500 border border-amber-500/30'
+                                          }`}>
+                                            <Crown className="w-2.5 h-2.5" />
+                                            PRO
+                                          </span>
+                                        )}
                                       </span>
                                       <span className={`block mt-0.5 text-[11px] tabular-nums ${isSrvSelected ? 'text-white/90' : isDarkMode ? 'text-gray-400' : 'text-stone-600'}`}>
                                         Min: {s.minAmount} &middot; Max: {s.maxAmount}

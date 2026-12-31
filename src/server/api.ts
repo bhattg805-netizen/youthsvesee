@@ -10073,6 +10073,87 @@ router.get('/admin/saved-links', requireAdmin, async (_req: AuthRequest, res) =>
   }
 });
 
+// Admin-curated Pro / Best Services (stored in settings table under 'proServiceIds')
+async function readProServiceIds(): Promise<number[]> {
+  const map = await getSettingsMap();
+  const raw = map['proServiceIds'];
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(
+        parsed
+          .map((v: any) => parseInt(String(v), 10))
+          .filter((n: number) => Number.isFinite(n) && n > 0)
+      )
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function writeProServiceIds(ids: number[]): Promise<void> {
+  const clean = Array.from(new Set(ids.filter((n) => Number.isFinite(n) && n > 0)));
+  const serialized = JSON.stringify(clean);
+  const existing = await db.select().from(settings).where(eq(settings.key, 'proServiceIds')).limit(1);
+  if (existing.length > 0) {
+    await db.update(settings).set({ value: serialized, updatedAt: new Date() }).where(eq(settings.key, 'proServiceIds'));
+  } else {
+    await db.insert(settings).values({ key: 'proServiceIds', value: serialized });
+  }
+  cachedSettingsMap = null;
+  cachedSettingsTimestamp = 0;
+  cachedPublicSettingsJson = null;
+}
+
+router.get('/admin/pro-services', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    const proServiceIds = await readProServiceIds();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ proServiceIds });
+  } catch (error) {
+    console.error('Failed to fetch pro service IDs:', error);
+    res.status(500).json({ error: 'Failed to retrieve Pro services.' });
+  }
+});
+
+router.patch('/admin/services/:id/pro', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const srvId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(srvId) || srvId <= 0) {
+      return res.status(400).json({ error: 'Invalid service ID.' });
+    }
+    const existingSrv = await db
+      .select({ id: services.id, name: services.name })
+      .from(services)
+      .where(eq(services.id, srvId))
+      .limit(1);
+    if (existingSrv.length === 0) {
+      return res.status(404).json({ error: 'Service not found.' });
+    }
+
+    const currentIds = await readProServiceIds();
+    const isCurrentlyPro = currentIds.includes(srvId);
+    const desiredPro = typeof req.body?.isPro === 'boolean' ? req.body.isPro : !isCurrentlyPro;
+    const nextIds = desiredPro
+      ? Array.from(new Set([...currentIds, srvId]))
+      : currentIds.filter((id) => id !== srvId);
+
+    await writeProServiceIds(nextIds);
+    await logActivity(
+      req.user?.id || null,
+      desiredPro ? 'Mark Service Pro' : 'Unmark Service Pro',
+      `${desiredPro ? 'Added' : 'Removed'} service #${srvId} (${existingSrv[0].name}) ${desiredPro ? 'to' : 'from'} Pro Only list`,
+      req.ip
+    );
+    res.json({ success: true, id: srvId, isPro: desiredPro, proServiceIds: nextIds });
+  } catch (error) {
+    console.error('Failed to toggle Pro service:', error);
+    res.status(500).json({ error: 'Failed to update Pro service.' });
+  }
+});
+
 router.post('/admin/saved-links', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const { url, label, orderId, userEmail, serviceName, providerName, providerOrderId } = req.body || {};
