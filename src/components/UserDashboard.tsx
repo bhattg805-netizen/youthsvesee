@@ -62,12 +62,16 @@ import {
   Key,
   Crown,
   Activity,
+  BarChart3,
 } from 'lucide-react';
 import { User, Category, Service, Order, Ticket as TicketType, Payment, Announcement, DashboardBanner } from '../types.ts';
 import { ChristmasLights } from './ChristmasLights.tsx';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
 import { ReferralRewardsTab, ReferralRewardsData } from './ReferralRewardsTab.tsx';
 import { LiveOrderTrackingModal, LiveTrackPayload } from './LiveOrderTrackingModal.tsx';
+const UserFinancialReportsTab = lazy(() =>
+  import('./UserFinancialReportsTab.tsx').then((m) => ({ default: m.UserFinancialReportsTab }))
+);
 import { getCategoryIcon } from '../lib/icons.tsx';
 import { ServiceCategoryIcon } from './ServiceCategoryIcon.tsx';
 import { normalizeWebsiteThemeId } from '../lib/theme.ts';
@@ -483,6 +487,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   // Order & UI Form States
   const [selectedPlatform, setSelectedPlatform] = useState<string>('All');
   const [proOnly, setProOnly] = useState<boolean>(false);
+  const [customComments, setCustomComments] = useState<string>('');
   const [newOrder, setNewOrder] = useState({ categoryId: '', serviceId: '', link: '', quantity: '' });
   const [placedOrderConfirmation, setPlacedOrderConfirmation] = useState<{
     id: number;
@@ -497,10 +502,10 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const [orderServiceSearch, setOrderServiceSearch] = useState('');
   const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
   const [categorySearchQuery, setCategorySearchQuery] = useState('');
-  const [categoryDropdownLimit, setCategoryDropdownLimit] = useState(40);
+  const [categoryDropdownLimit, setCategoryDropdownLimit] = useState(25);
   const [isServiceDropdownOpen, setIsServiceDropdownOpen] = useState(false);
   const [serviceSearchQuery, setServiceSearchQuery] = useState('');
-  const [serviceDropdownLimit, setServiceDropdownLimit] = useState(40);
+  const [serviceDropdownLimit, setServiceDropdownLimit] = useState(25);
   const [quickSearchQuery, setQuickSearchQuery] = useState('');
   const [isQuickSearchOpen, setIsQuickSearchOpen] = useState(false);
   const categoryDropdownRef = React.useRef<HTMLDivElement>(null);
@@ -1105,8 +1110,22 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading || isSubmittingOrderRef.current) return;
-    if (!newOrder.serviceId || !newOrder.link || !newOrder.quantity) {
-      showError('Please select a service and provide a valid target link & quantity.');
+    if (!newOrder.serviceId || !newOrder.link) {
+      showError('Please select a service and provide a valid target link.');
+      return;
+    }
+    const orderCommentLines = customComments
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const effectiveQty = isCustomCommentsService ? orderCommentLines.length : parseInt(newOrder.quantity, 10);
+    if (isCustomCommentsService && orderCommentLines.length === 0) {
+      showError('Please enter at least one comment (1 comment per line).');
+      return;
+    }
+    if (!effectiveQty || isNaN(effectiveQty) || effectiveQty <= 0) {
+      showError('Please enter a valid quantity.');
       return;
     }
     isSubmittingOrderRef.current = true;
@@ -1134,7 +1153,8 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
         body: JSON.stringify({
           serviceId: parseInt(newOrder.serviceId),
           link: cleanLink,
-          quantity: parseInt(newOrder.quantity),
+          quantity: effectiveQty,
+          ...(isCustomCommentsService ? { comments: orderCommentLines.join('\n') } : {}),
         }),
       });
 
@@ -1154,6 +1174,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
           });
         }
         setNewOrder({ categoryId: '', serviceId: '', link: '', quantity: '' });
+        setCustomComments('');
         if (data.levelSummary && data.levelSummary.currentTier) {
           setLiveLevelData(data.levelSummary);
         }
@@ -1506,6 +1527,35 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
       : null;
   }, [selectedService, selectedCategory, newOrder.quantity]);
 
+  // Detect if selected service requires custom comments (1 comment per line)
+  const isCustomCommentsService = useMemo(() => {
+    if (!selectedService) return false;
+    const combined = `${selectedService.name || ''} ${selectedService.description || ''} ${selectedCategory?.name || ''}`;
+    return /\b(custom[\s_-]*comments?|your[\s_-]*(own[\s_-]*)?comments?|own[\s_-]*comments?|1[\s_-]*per[\s_-]*line|one[\s_-]*per[\s_-]*line|per[\s_-]*line[\s_-]*comment)/i.test(
+      combined
+    );
+  }, [selectedService, selectedCategory]);
+
+  const customCommentLines = useMemo(
+    () =>
+      customComments
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+    [customComments]
+  );
+
+  // Sync quantity automatically from comment lines when a custom comments service is active
+  useEffect(() => {
+    if (!isCustomCommentsService) {
+      if (customComments) setCustomComments('');
+      return;
+    }
+    const nextQty = customCommentLines.length > 0 ? String(customCommentLines.length) : '';
+    setNewOrder((prev) => (prev.quantity === nextQty ? prev : { ...prev, quantity: nextQty }));
+  }, [isCustomCommentsService, customCommentLines.length, customComments]);
+
   // Filtered categories by platform
   const filteredCategories = useMemo(() => {
     if (selectedPlatform === 'All') return allCategories;
@@ -1808,6 +1858,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     { id: 'orders', label: 'Orders', icon: Package, iconBg: 'bg-indigo-600 text-white' },
     { id: 'services', label: 'Services', icon: List, iconBg: 'bg-sky-500 text-white' },
     { id: 'add-funds', label: 'Add Funds', icon: Wallet, iconBg: 'bg-emerald-500 text-white' },
+    { id: 'financial-reports', label: 'Financial Reports', icon: BarChart3, iconBg: 'bg-cyan-600 text-white' },
     { id: 'ai-chat', label: 'AI Chat Support', icon: Bot, iconBg: 'bg-gradient-to-r from-red-600 to-rose-600 text-white' },
     { id: 'tickets', label: 'Tickets', icon: Ticket, iconBg: 'bg-rose-400 text-white' },
     { id: 'api-docs', label: 'Api', icon: FileCode, iconBg: 'bg-red-600 text-white' },
@@ -2260,7 +2311,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
             <div className="text-left flex-1 min-w-0">
               <div className="text-xs font-bold text-gray-900 dark:text-white flex items-center gap-1.5 leading-tight">
                 <span>WhatsApp Support</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 sm:animate-pulse" />
               </div>
               <div className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 mt-0.5">
                 Online 24/7 Support
@@ -2671,7 +2722,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center space-x-3">
                         <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-black shrink-0 border border-emerald-500/30">
-                          <Zap className="w-5 h-5 text-emerald-400 animate-pulse" />
+                          <Zap className="w-5 h-5 text-emerald-400 sm:animate-pulse" />
                         </div>
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
@@ -2679,7 +2730,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                               <span>Order #{placedOrderConfirmation.id} Placed & Connected!</span>
                             </h4>
                             <span className="px-2 py-0.5 text-[11px] rounded-full bg-emerald-500/20 text-emerald-300 font-mono font-bold border border-emerald-500/30 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 sm:animate-ping"></span>
                               Live Provider Connected ⚡
                             </span>
                           </div>
@@ -2999,17 +3050,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
 
                   {/* Step 3: Service Dropdown */}
                   <div ref={serviceDropdownRef} className={`relative ${isServiceDropdownOpen ? 'z-30' : 'z-10'}`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                      <label className={`block text-[11px] font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>
-                        Step 3: Service
-                      </label>
+                    <label className={`block text-[11px] font-extrabold uppercase tracking-wider mb-1.5 ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>
+                      Step 3: Service
+                    </label>
+                    <div className="mb-2">
                       <button
                         type="button"
                         aria-pressed={proOnly}
                         onClick={() => {
                           const nextPro = !proOnly;
                           setProOnly(nextPro);
-                          setServiceDropdownLimit(40);
+                          setServiceDropdownLimit(25);
                           setServiceSearchQuery('');
                           if (nextPro) {
                             setIsServiceDropdownOpen(true);
@@ -3017,21 +3068,17 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                             setIsQuickSearchOpen(false);
                           }
                         }}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer active:scale-95 shadow-xs ${
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-colors cursor-pointer active:scale-95 shadow-xs ${
                           proOnly
-                            ? 'bg-amber-500 hover:bg-amber-600 text-white ring-2 ring-amber-400/50 shadow-amber-500/30'
-                            : isDarkMode
-                            ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40'
-                            : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-300'
+                            ? 'bg-amber-500 hover:bg-amber-600 text-white ring-2 ring-amber-400/50'
+                            : 'bg-amber-500/90 hover:bg-amber-500 text-white'
                         }`}
                         title={proOnly ? 'Showing Pro / Best services only (click to show all)' : 'Filter to best Pro services only'}
                       >
                         <Crown className={`w-3.5 h-3.5 ${proOnly ? 'fill-current' : ''}`} />
                         <span>Pro only</span>
                         {proServicesCount > 0 && (
-                          <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black ${
-                            proOnly ? 'bg-white/25 text-white' : isDarkMode ? 'bg-amber-500/20 text-amber-200' : 'bg-amber-200/70 text-amber-800'
-                          }`}>
+                          <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-white/25 text-white">
                             {proServicesCount}
                           </span>
                         )}
@@ -3364,11 +3411,45 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     />
                   </div>
 
+                  {/* Custom Comments Box (shown only for Custom Comment services) */}
+                  {isCustomCommentsService && (
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <label className={`text-[11px] font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-gray-300' : 'text-stone-700'}`}>
+                          Comments <span className="font-semibold normal-case opacity-75">(1 comment per line)</span>
+                        </label>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                          customCommentLines.length > 0
+                            ? isDarkMode
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : isDarkMode
+                            ? 'bg-white/5 text-gray-400 border border-white/10'
+                            : 'bg-stone-100 text-stone-500 border border-stone-200'
+                        }`}>
+                          {customCommentLines.length} {customCommentLines.length === 1 ? 'comment' : 'comments'}
+                        </span>
+                      </div>
+                      <textarea
+                        rows={5}
+                        required
+                        value={customComments}
+                        onChange={(e) => setCustomComments(e.target.value)}
+                        placeholder={'Enter one comment per line...\nAwesome post!\nLove this!\nGreat content!'}
+                        className={`w-full px-4 py-3 min-h-[130px] rounded-2xl border text-sm font-medium leading-relaxed resize-y shadow-xs focus:outline-none focus:border-[#FF3030] focus:ring-1 focus:ring-[#FF3030] ${
+                          isDarkMode
+                            ? 'bg-[#141414] border-[#2A2A2A] text-white placeholder-gray-500'
+                            : 'bg-white border-stone-300 text-stone-900 placeholder-stone-400'
+                        }`}
+                      />
+                    </div>
+                  )}
+
                   {/* Quantity */}
                   <div>
                     <div className="flex justify-between items-center mb-2">
                       <label className={`text-[11px] font-extrabold uppercase tracking-wider ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>
-                        Quantity
+                        Quantity {isCustomCommentsService ? '(Auto from Comments)' : ''}
                       </label>
                       {selectedService && (
                         <span className={`text-[11px] font-mono ${isDarkMode ? 'text-gray-400' : 'text-stone-500'}`}>
@@ -3379,9 +3460,16 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     <input
                       type="number"
                       required
+                      readOnly={isCustomCommentsService}
                       value={newOrder.quantity}
-                      onChange={(e) => setNewOrder({ ...newOrder, quantity: e.target.value })}
+                      onChange={(e) => {
+                        if (isCustomCommentsService) return;
+                        setNewOrder({ ...newOrder, quantity: e.target.value });
+                      }}
+                      placeholder={isCustomCommentsService ? 'Auto-calculated from comments above' : undefined}
                       className={`w-full px-4 py-3 min-h-[48px] rounded-2xl border text-base sm:text-sm font-semibold shadow-xs focus:outline-none focus:border-[#FF3030] focus:ring-1 focus:ring-[#FF3030] ${
+                        isCustomCommentsService ? 'opacity-80 cursor-not-allowed' : ''
+                      } ${
                         isDarkMode
                           ? 'bg-[#141414] border-[#2A2A2A] text-white placeholder-gray-500'
                           : 'bg-[#FAF7EE] border-[#EAE3D2] text-stone-900 placeholder-stone-400 focus:bg-[#FFFDF9]'
@@ -3389,7 +3477,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                     />
 
                     {/* Quick Quantity Preset Chips */}
-                    {selectedService && (
+                    {selectedService && !isCustomCommentsService && (
                       <div className="flex items-center gap-1.5 mt-2.5 flex-wrap">
                         {[
                           { label: `Min (${selectedService.minAmount})`, val: selectedService.minAmount },
@@ -4467,6 +4555,25 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
                 isDarkMode={isDarkMode}
                 currency={currency}
                 formatAmount={formatAmount}
+              />
+            </Suspense>
+          )}
+
+          {/* TAB: FINANCIAL REPORTS */}
+          {activeTab === 'financial-reports' && (
+            <Suspense
+              fallback={
+                <div className={`rounded-3xl border p-8 text-center text-xs font-semibold ${isDarkMode ? 'bg-[#1C1C1C] border-[#292929] text-gray-400' : 'bg-white border-gray-200 text-gray-500'}`}>
+                  Loading Financial Reports...
+                </div>
+              }
+            >
+              <UserFinancialReportsTab
+                token={token}
+                isDarkMode={isDarkMode}
+                formatAmount={formatAmount}
+                showSuccess={showSuccess}
+                showError={showError}
               />
             </Suspense>
           )}

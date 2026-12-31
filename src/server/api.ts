@@ -1536,10 +1536,37 @@ function parseSafeInt(val: any): number | undefined {
   return Number.isFinite(num) ? Math.trunc(num) : undefined;
 }
 
+const CUSTOM_COMMENT_SERVICE_REGEX =
+  /\b(custom[\s_-]*comments?|your[\s_-]*(own[\s_-]*)?comments?|own[\s_-]*comments?|1[\s_-]*per[\s_-]*line|one[\s_-]*per[\s_-]*line|per[\s_-]*line[\s_-]*comment)/i;
+
+const isCustomCommentServiceMeta = (name?: string | null, description?: string | null, categoryName?: string | null) =>
+  CUSTOM_COMMENT_SERVICE_REGEX.test(`${name || ''} ${description || ''} ${categoryName || ''}`);
+
+const normalizeCustomComments = (raw: unknown): string[] => {
+  if (typeof raw !== 'string') return [];
+  return raw
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+};
+
+// Bounded in-memory cache so admin manual retries can resend custom comments without a DB migration
+const orderCommentsCache = new Map<number, string>();
+const cacheOrderComments = (orderId: number, commentsText: string) => {
+  if (!commentsText) return;
+  orderCommentsCache.set(orderId, commentsText);
+  if (orderCommentsCache.size > 500) {
+    const oldestKey = orderCommentsCache.keys().next().value;
+    if (oldestKey !== undefined) orderCommentsCache.delete(oldestKey);
+  }
+};
+
 // Secure server-to-server SMM API Dispatcher
 export async function dispatchOrderToProvider(
   orderId: number,
-  forceRetry: boolean = false
+  forceRetry: boolean = false,
+  customComments?: string
 ): Promise<{
   success: boolean;
   providerOrderId?: string;
@@ -1789,6 +1816,10 @@ export async function dispatchOrderToProvider(
       link: ord.link.trim(),
       quantity: String(ord.quantity),
     };
+    const effectiveComments = (customComments || orderCommentsCache.get(orderId) || '').trim();
+    if (effectiveComments) {
+      requestParams.comments = effectiveComments;
+    }
 
     const data = await executeSmmApiRequest(apiUrl, requestParams, 2);
 
@@ -3517,7 +3548,7 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
   userOrderPlacementLocks.add(req.user.id);
 
   try {
-    const { serviceId, link, quantity, couponCode } = req.body;
+    const { serviceId, link, quantity, couponCode, comments } = req.body;
 
     const sId = parseInt(String(serviceId || ''), 10);
     if (isNaN(sId) || sId <= 0) {
@@ -3529,7 +3560,11 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'Please enter target link, post URL, or profile handle.' });
     }
 
-    const qty = parseInt(String(quantity || ''), 10);
+    const commentLines = normalizeCustomComments(comments);
+    let qty = parseInt(String(quantity || ''), 10);
+    if ((isNaN(qty) || qty <= 0) && commentLines.length > 0) {
+      qty = commentLines.length;
+    }
     if (isNaN(qty) || qty <= 0) {
       return res.status(400).json({ error: 'Please enter a valid quantity.' });
     }
@@ -3591,7 +3626,7 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const catCheckRows = await db
-      .select({ status: categories.status })
+      .select({ status: categories.status, name: categories.name })
       .from(categories)
       .where(eq(categories.id, serviceRows[0].categoryId))
       .limit(1);
@@ -3600,6 +3635,17 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const s = serviceRows[0];
+    const isCustomComments = isCustomCommentServiceMeta(s.name, s.description, catCheckRows[0].name);
+    let customCommentsPayload = '';
+    if (isCustomComments) {
+      if (commentLines.length === 0) {
+        return res.status(400).json({ error: 'Please enter at least one comment (1 comment per line).' });
+      }
+      qty = commentLines.length;
+      customCommentsPayload = commentLines.join('\n');
+    } else if (commentLines.length > 0) {
+      customCommentsPayload = commentLines.join('\n');
+    }
     if (qty < s.minAmount || qty > s.maxAmount) {
       return res.status(400).json({ error: `Quantity for this service must be between ${s.minAmount} and ${s.maxAmount}.` });
     }
@@ -3714,9 +3760,12 @@ router.post('/orders/new', requireAuth, async (req: AuthRequest, res) => {
     }
 
     // Immediately dispatch order directly to upstream SMM API provider
+    if (customCommentsPayload) {
+      cacheOrderComments(createdOrder.id, customCommentsPayload);
+    }
     let providerInfo: any = null;
     try {
-      providerInfo = await dispatchOrderToProvider(createdOrder.id, false);
+      providerInfo = await dispatchOrderToProvider(createdOrder.id, false, customCommentsPayload || undefined);
     } catch (dispatchErr: any) {
       console.warn(`[AUTOMATIC DISPATCH] Order #${createdOrder.id} dispatch error:`, dispatchErr?.message || dispatchErr);
     }
@@ -5626,6 +5675,258 @@ router.get('/user/payments', requireAuth, async (req: AuthRequest, res) => {
     res.json(list);
   } catch (error) {
     res.status(500).json({ error: 'Failed to retrieve payments.' });
+  }
+});
+
+// Get User's Financial Report (Deposits, Spending, Refunds, Rewards & Unified Statement)
+router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
+    const rawRange = String(req.query.range || '30d').toLowerCase();
+    const range: '7d' | '30d' | '90d' | 'all' =
+      rawRange === '7d' || rawRange === '30d' || rawRange === '90d' || rawRange === 'all'
+        ? rawRange
+        : '30d';
+
+    const now = new Date();
+    const cutoff =
+      range === 'all'
+        ? null
+        : new Date(
+            now.getTime() - (range === '7d' ? 7 : range === '90d' ? 90 : 30) * 24 * 60 * 60 * 1000
+          );
+
+    const [userRows, allPayments, allOrders, offset] = await Promise.all([
+      db.select({ balance: users.balance }).from(users).where(eq(users.id, req.user.id)).limit(1),
+      db
+        .select()
+        .from(payments)
+        .where(eq(payments.userId, req.user.id))
+        .orderBy(desc(payments.createdAt)),
+      db
+        .select()
+        .from(orders)
+        .where(eq(orders.userId, req.user.id))
+        .orderBy(desc(orders.createdAt)),
+      getOrderIdOffset(),
+    ]);
+
+    let allRewards: any[] = [];
+    try {
+      allRewards = await db
+        .select()
+        .from(rewardTransactions)
+        .where(eq(rewardTransactions.userId, req.user.id))
+        .orderBy(desc(rewardTransactions.createdAt));
+    } catch {
+      allRewards = [];
+    }
+
+    const inRange = (rawDate: any) => {
+      if (!cutoff) return true;
+      const d = new Date(rawDate);
+      return !isNaN(d.getTime()) && d >= cutoff;
+    };
+
+    const rangePayments = allPayments.filter((p) => inRange(p.createdAt));
+    const rangeOrders = allOrders.filter((o) => inRange(o.createdAt));
+    const rangeRewards = allRewards.filter((r) => inRange(r.createdAt));
+
+    let totalDeposited = 0;
+    let depositCount = 0;
+    let totalSpent = 0;
+    let totalRefunded = 0;
+    let orderCount = 0;
+    let totalRewards = 0;
+
+    const dailyMap = new Map<string, { date: string; label: string; deposits: number; spent: number }>();
+    const monthlyMap = new Map<
+      string,
+      { month: string; sortKey: string; deposits: number; spent: number; rewards: number; orders: number }
+    >();
+    const serviceMap = new Map<string, { serviceName: string; orders: number; totalSpent: number }>();
+
+    const touchDaily = (d: Date) => {
+      const key = d.toISOString().slice(0, 10);
+      let entry = dailyMap.get(key);
+      if (!entry) {
+        entry = {
+          date: key,
+          label: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+          deposits: 0,
+          spent: 0,
+        };
+        dailyMap.set(key, entry);
+      }
+      return entry;
+    };
+
+    const touchMonthly = (d: Date) => {
+      const sortKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      let entry = monthlyMap.get(sortKey);
+      if (!entry) {
+        entry = {
+          month: d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
+          sortKey,
+          deposits: 0,
+          spent: 0,
+          rewards: 0,
+          orders: 0,
+        };
+        monthlyMap.set(sortKey, entry);
+      }
+      return entry;
+    };
+
+    const ledger: Array<{
+      id: string;
+      date: string;
+      kind: 'deposit' | 'order' | 'refund' | 'reward';
+      title: string;
+      subtitle: string;
+      amount: number;
+      direction: 'in' | 'out';
+      status: string;
+    }> = [];
+
+    for (const p of rangePayments) {
+      const amt = Number(p.amount) || 0;
+      const st = String(p.status || '').toLowerCase();
+      const d = new Date(p.createdAt);
+      if (st === 'completed' || st === 'paid' || st === 'success') {
+        totalDeposited += amt;
+        depositCount += 1;
+        if (!isNaN(d.getTime())) {
+          touchDaily(d).deposits += amt;
+          touchMonthly(d).deposits += amt;
+        }
+      }
+      ledger.push({
+        id: `pay-${p.id}`,
+        date: d.toISOString(),
+        kind: 'deposit',
+        title: `Wallet Deposit (${p.paymentMethod || 'Payment'})`,
+        subtitle: p.transactionId ? `Ref: ${p.transactionId}` : `Payment #${p.id}`,
+        amount: amt,
+        direction: 'in',
+        status: st || 'pending',
+      });
+    }
+
+    for (const o of rangeOrders) {
+      const amt = Number(o.charge) || 0;
+      const st = String(o.status || '').toLowerCase();
+      const isRefunded = st === 'cancelled' || st === 'refunded';
+      const d = new Date(o.createdAt);
+      const displayId = Number(o.id) + offset;
+      const sName = o.serviceName || `Service #${o.serviceId || ''}`.trim();
+
+      if (isRefunded) {
+        totalRefunded += amt;
+      } else {
+        totalSpent += amt;
+        orderCount += 1;
+        if (!isNaN(d.getTime())) {
+          touchDaily(d).spent += amt;
+          const m = touchMonthly(d);
+          m.spent += amt;
+          m.orders += 1;
+        }
+        const existingSrv = serviceMap.get(sName);
+        if (existingSrv) {
+          existingSrv.orders += 1;
+          existingSrv.totalSpent += amt;
+        } else {
+          serviceMap.set(sName, { serviceName: sName, orders: 1, totalSpent: amt });
+        }
+      }
+
+      ledger.push({
+        id: `ord-${o.id}`,
+        date: d.toISOString(),
+        kind: isRefunded ? 'refund' : 'order',
+        title: isRefunded ? `Refund · Order #${displayId}` : `Order #${displayId}`,
+        subtitle: `${sName} · Qty ${Number(o.quantity || 0).toLocaleString()}`,
+        amount: amt,
+        direction: isRefunded ? 'in' : 'out',
+        status: st || 'pending',
+      });
+    }
+
+    for (const r of rangeRewards) {
+      const amt = Number(r.amount) || 0;
+      if (amt <= 0) continue;
+      const d = new Date(r.createdAt);
+      totalRewards += amt;
+      if (!isNaN(d.getTime())) {
+        touchMonthly(d).rewards += amt;
+      }
+      ledger.push({
+        id: `rew-${r.id}`,
+        date: d.toISOString(),
+        kind: 'reward',
+        title: r.description || 'Reward Credit',
+        subtitle: String(r.type || 'reward').replace(/_/g, ' '),
+        amount: amt,
+        direction: 'in',
+        status: 'credited',
+      });
+    }
+
+    ledger.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    const dailySeries = Array.from(dailyMap.values())
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-31)
+      .map((item) => ({
+        ...item,
+        deposits: Math.round(item.deposits * 100) / 100,
+        spent: Math.round(item.spent * 100) / 100,
+      }));
+
+    const monthlyBreakdown = Array.from(monthlyMap.values())
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
+      .slice(0, 12)
+      .map(({ sortKey: _sk, ...rest }) => ({
+        ...rest,
+        deposits: Math.round(rest.deposits * 100) / 100,
+        spent: Math.round(rest.spent * 100) / 100,
+        rewards: Math.round(rest.rewards * 100) / 100,
+      }));
+
+    const topServices = Array.from(serviceMap.values())
+      .sort((a, b) => b.totalSpent - a.totalSpent)
+      .slice(0, 5)
+      .map((item) => ({
+        ...item,
+        totalSpent: Math.round(item.totalSpent * 100) / 100,
+      }));
+
+    const currentBalance = Number(userRows[0]?.balance || 0);
+    const avgOrderValue = orderCount > 0 ? totalSpent / orderCount : 0;
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      range,
+      summary: {
+        currentBalance: Math.round(currentBalance * 100) / 100,
+        totalDeposited: Math.round(totalDeposited * 100) / 100,
+        totalSpent: Math.round(totalSpent * 100) / 100,
+        totalRefunded: Math.round(totalRefunded * 100) / 100,
+        totalRewards: Math.round(totalRewards * 100) / 100,
+        orderCount,
+        depositCount,
+        avgOrderValue: Math.round(avgOrderValue * 100) / 100,
+        netFlow: Math.round((totalDeposited + totalRefunded + totalRewards - totalSpent) * 100) / 100,
+      },
+      dailySeries,
+      monthlyBreakdown,
+      topServices,
+      ledger: ledger.slice(0, 100),
+    });
+  } catch (error) {
+    console.error('Failed to build user financial report:', error);
+    res.status(500).json({ error: 'Failed to generate financial report.' });
   }
 });
 
@@ -7939,7 +8240,7 @@ router.post('/admin/orders/:id/dispatch', requireAdmin, async (req: AuthRequest,
     const offset = await getOrderIdOffset();
     const orderId = parseInt(req.params.id) - offset;
 
-    const result = await dispatchOrderToProvider(orderId, true);
+    const result = await dispatchOrderToProvider(orderId, true, orderCommentsCache.get(orderId));
     if (result.success) {
       res.json({
         success: true,

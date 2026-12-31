@@ -153,6 +153,12 @@ export const DiwaliOverlay: React.FC = memo(() => {
       return;
     }
 
+    // Skip continuous full-screen canvas particle loop on phones / touch devices for smooth performance
+    const isTouchOrMobile =
+      window.innerWidth < 768 ||
+      window.matchMedia?.('(pointer: coarse)').matches === true;
+    if (isTouchOrMobile) return;
+
     const ctx = canvas.getContext('2d', { alpha: true });
     if (!ctx) return;
 

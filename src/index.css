@@ -1746,3 +1746,37 @@ html[data-theme="charcoal-orange"] .text-\[\#00b67a\] {
     transform: none !important;
   }
 }
+
+/* Mobile Performance Optimizations (faster taps, smoother scrolling, zero GPU stutter) */
+button,
+a,
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+
+@media (max-width: 768px) {
+  .animate-pulse-glow,
+  .animate-ping,
+  .animate-pulse {
+    animation: none !important;
+  }
+
+  .admin-panel-light .fixed.inset-0.bg-slate-900\/80,
+  .admin-panel-light .fixed.inset-0.bg-black\/50,
+  .admin-panel-light .fixed.inset-0.bg-\[\#000\]\/60 {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .admin-panel-charcoal .animated-logo-banner-img {
+    filter: none !important;
+  }
+
+  .touch-scroll-x {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+}
+
