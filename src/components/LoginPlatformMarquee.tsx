@@ -110,6 +110,8 @@ const PLATFORMS: PlatformItem[] = [
 ];
 
 const MARQUEE_ITEMS = [...PLATFORMS, ...PLATFORMS];
+const REVERSED_PLATFORMS = [...PLATFORMS].reverse();
+const REVERSE_MARQUEE_ITEMS = [...REVERSED_PLATFORMS, ...REVERSED_PLATFORMS];
 
 export const LoginPlatformMarquee: React.FC = () => {
   const sectionRef = useRef<HTMLElement>(null);
@@ -142,11 +144,40 @@ export const LoginPlatformMarquee: React.FC = () => {
       />
 
       {/* Marquee Track Container with smooth GPU compositing (pauses automatically when scrolled off-screen) */}
-      <div className="w-full overflow-hidden no-scrollbar" style={{ contain: 'layout style' }}>
+      <div className="w-full space-y-2.5 sm:space-y-4 overflow-hidden no-scrollbar" style={{ contain: 'layout style' }}>
         <div className={`flex w-max items-center animate-platform-marquee hover:[animation-play-state:paused] active:[animation-play-state:paused] space-x-2.5 sm:space-x-4 px-2 ${isVisible ? '' : 'marquee-paused'}`}>
           {MARQUEE_ITEMS.map((platform, idx) => (
             <div
-              key={`${platform.id}-${idx}`}
+              key={`row1-${platform.id}-${idx}`}
+              className="inline-flex items-center space-x-2 sm:space-x-3 px-3 py-1.5 sm:px-4.5 sm:py-2.5 rounded-full bg-[#FFFDF9] sm:bg-[#FFFDF9]/95 border border-[#EAE3D2] shadow-[0_3px_12px_-2px_rgba(0,0,0,0.04)] hover:border-red-300 hover:shadow-md transition-colors duration-200 cursor-default flex-shrink-0 group"
+            >
+              {/* Platform Brand Icon */}
+              <div
+                className={`w-6 h-6 sm:w-8 sm:h-8 rounded-full ${platform.iconBg} flex items-center justify-center flex-shrink-0 transition-transform duration-200 group-hover:scale-105`}
+              >
+                {platform.icon}
+              </div>
+
+              {/* Platform Name */}
+              <span className="font-bold text-stone-900 text-xs sm:text-sm tracking-tight whitespace-nowrap font-sans">
+                {platform.name}
+              </span>
+
+              {/* Platform Count Badge */}
+              <span className="text-[10px] sm:text-xs font-bold text-stone-600 bg-[#F5F0E4] group-hover:bg-red-50 group-hover:text-red-600 transition-colors px-2 py-0.5 sm:px-2.5 rounded-full font-mono">
+                {platform.count}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div
+          aria-hidden="true"
+          className={`flex w-max items-center animate-platform-marquee-reverse hover:[animation-play-state:paused] active:[animation-play-state:paused] space-x-2.5 sm:space-x-4 px-2 ${isVisible ? '' : 'marquee-paused'}`}
+        >
+          {REVERSE_MARQUEE_ITEMS.map((platform, idx) => (
+            <div
+              key={`row2-${platform.id}-${idx}`}
               className="inline-flex items-center space-x-2 sm:space-x-3 px-3 py-1.5 sm:px-4.5 sm:py-2.5 rounded-full bg-[#FFFDF9] sm:bg-[#FFFDF9]/95 border border-[#EAE3D2] shadow-[0_3px_12px_-2px_rgba(0,0,0,0.04)] hover:border-red-300 hover:shadow-md transition-colors duration-200 cursor-default flex-shrink-0 group"
             >
               {/* Platform Brand Icon */}
