@@ -59,6 +59,12 @@ interface TopServicePoint {
   totalSpent: number;
 }
 
+interface CategorySpendPoint {
+  categoryName: string;
+  orders: number;
+  totalSpent: number;
+}
+
 interface LedgerRow {
   id: string;
   date: string;
@@ -76,6 +82,7 @@ interface FinancialReportPayload {
   dailySeries: DailySeriesPoint[];
   monthlyBreakdown: MonthlyPoint[];
   topServices: TopServicePoint[];
+  spendingByCategory?: CategorySpendPoint[];
   ledger: LedgerRow[];
 }
 
@@ -165,6 +172,12 @@ export const UserFinancialReportsTab: React.FC<UserFinancialReportsTabProps> = (
       );
     });
   }, [report?.ledger, ledgerFilter, ledgerSearch]);
+
+  const categoryRows = report?.spendingByCategory || [];
+  const maxCategorySpend = useMemo(
+    () => categoryRows.reduce((max, item) => Math.max(max, Number(item.totalSpent) || 0), 0),
+    [categoryRows]
+  );
 
   const handleExportCsv = () => {
     if (!filteredLedger.length) {
@@ -432,6 +445,65 @@ export const UserFinancialReportsTab: React.FC<UserFinancialReportsTabProps> = (
               ) : (
                 <div className="py-8 text-center text-xs text-gray-400">No service spend data yet.</div>
               )}
+            </div>
+          </div>
+
+          {/* Spending by Category */}
+          <div className={`rounded-3xl border overflow-hidden ${cardBase}`}>
+            <div
+              className={`px-4 sm:px-6 py-3.5 border-b flex items-center justify-between gap-3 ${
+                isDarkMode ? 'bg-[#17181B] border-[#26282D]' : 'bg-[#1E2025] border-[#2A2D34] text-white'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-3 h-3 rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.85)] border border-red-300/60 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-black tracking-[0.14em] uppercase text-white truncate">
+                  Spending by Category
+                </h3>
+              </div>
+              <span className="text-[11px] sm:text-xs font-mono text-gray-400 shrink-0">
+                Selected period
+              </span>
+            </div>
+
+            <div className="p-3 sm:p-5">
+              <div className="rounded-2xl bg-[#0C0C0E] border border-[#232328] p-4 sm:p-5">
+                {categoryRows.length > 0 && maxCategorySpend > 0 ? (
+                  <div className="space-y-3.5">
+                    {categoryRows.map((item, idx) => {
+                      const pct = Math.max(3, Math.min(100, (item.totalSpent / maxCategorySpend) * 100));
+                      const sharePct =
+                        s && s.totalSpent > 0 ? ((item.totalSpent / s.totalSpent) * 100).toFixed(1) : '0.0';
+                      return (
+                        <div
+                          key={`${item.categoryName}-${idx}`}
+                          className="grid grid-cols-[minmax(120px,36%)_1fr] sm:grid-cols-[minmax(170px,34%)_1fr] items-center gap-3 sm:gap-4"
+                          title={`${item.categoryName} • ${item.orders} ${item.orders === 1 ? 'order' : 'orders'} • ${sharePct}% of spend`}
+                        >
+                          <div className="text-xs sm:text-[13px] font-medium text-gray-300 truncate">
+                            {item.categoryName}
+                          </div>
+                          <div className="flex items-center min-w-0">
+                            <div className="relative flex-1 min-w-0 flex items-center pr-20">
+                              <div
+                                className="h-5 sm:h-[22px] rounded-[5px] bg-[#7E4BE8] transition-all duration-300 shrink-0"
+                                style={{ width: `${pct}%`, minWidth: '8px' }}
+                              />
+                              <span className="ml-2.5 text-xs sm:text-[13px] font-mono tabular-nums font-semibold text-gray-100 whitespace-nowrap shrink-0">
+                                {formatAmount(item.totalSpent)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="py-8 text-center text-xs text-gray-400">
+                    No category spending data found for the selected period.
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

@@ -5696,7 +5696,7 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
             now.getTime() - (range === '7d' ? 7 : range === '90d' ? 90 : 30) * 24 * 60 * 60 * 1000
           );
 
-    const [userRows, allPayments, allOrders, offset] = await Promise.all([
+    const [userRows, allPayments, allOrders, offset, serviceCatRows] = await Promise.all([
       db.select({ balance: users.balance }).from(users).where(eq(users.id, req.user.id)).limit(1),
       db
         .select()
@@ -5709,7 +5709,19 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
         .where(eq(orders.userId, req.user.id))
         .orderBy(desc(orders.createdAt)),
       getOrderIdOffset(),
+      db
+        .select({ serviceId: services.id, categoryName: categories.name })
+        .from(services)
+        .innerJoin(categories, eq(services.categoryId, categories.id))
+        .catch(() => [] as Array<{ serviceId: number; categoryName: string }>),
     ]);
+
+    const serviceCategoryMap = new Map<number, string>();
+    for (const row of serviceCatRows) {
+      if (row.serviceId && row.categoryName) {
+        serviceCategoryMap.set(Number(row.serviceId), String(row.categoryName).trim());
+      }
+    }
 
     let allRewards: any[] = [];
     try {
@@ -5745,6 +5757,7 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
       { month: string; sortKey: string; deposits: number; spent: number; rewards: number; orders: number }
     >();
     const serviceMap = new Map<string, { serviceName: string; orders: number; totalSpent: number }>();
+    const categoryMap = new Map<string, { categoryName: string; orders: number; totalSpent: number }>();
 
     const touchDaily = (d: Date) => {
       const key = d.toISOString().slice(0, 10);
@@ -5839,6 +5852,19 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
         } else {
           serviceMap.set(sName, { serviceName: sName, orders: 1, totalSpent: amt });
         }
+
+        const rawCat =
+          (o.serviceId ? serviceCategoryMap.get(Number(o.serviceId)) : undefined) ||
+          sName.split('|')[0]?.trim() ||
+          'Other';
+        const cName = rawCat.replace(/\s+/g, ' ').trim() || 'Other';
+        const existingCat = categoryMap.get(cName);
+        if (existingCat) {
+          existingCat.orders += 1;
+          existingCat.totalSpent += amt;
+        } else {
+          categoryMap.set(cName, { categoryName: cName, orders: 1, totalSpent: amt });
+        }
       }
 
       ledger.push({
@@ -5902,6 +5928,14 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
         totalSpent: Math.round(item.totalSpent * 100) / 100,
       }));
 
+    const spendingByCategory = Array.from(categoryMap.values())
+      .sort((a, b) => b.totalSpent - a.totalSpent)
+      .slice(0, 8)
+      .map((item) => ({
+        ...item,
+        totalSpent: Math.round(item.totalSpent * 100) / 100,
+      }));
+
     const currentBalance = Number(userRows[0]?.balance || 0);
     const avgOrderValue = orderCount > 0 ? totalSpent / orderCount : 0;
 
@@ -5922,6 +5956,7 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
       dailySeries,
       monthlyBreakdown,
       topServices,
+      spendingByCategory,
       ledger: ledger.slice(0, 100),
     });
   } catch (error) {
