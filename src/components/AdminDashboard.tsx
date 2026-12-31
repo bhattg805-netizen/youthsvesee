@@ -68,6 +68,10 @@ import {
   Copy,
   Check,
   Crown,
+  MoreVertical,
+  PlusCircle,
+  MinusCircle,
+  Ban,
 } from 'lucide-react';
 import { User, Category, Service, Order, Ticket as TicketType, Coupon, Announcement, ActivityLog, Appointment } from '../types.ts';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
@@ -624,6 +628,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [balanceInput, setBalanceInput] = useState('');
   const [balanceAction, setBalanceAction] = useState<'add' | 'deduct' | 'set'>('add');
+  const [openUserActionMenu, setOpenUserActionMenu] = useState<{
+    user: User;
+    top: number;
+    left: number;
+  } | null>(null);
+  const userActionMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openUserActionMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        userActionMenuRef.current &&
+        target &&
+        !userActionMenuRef.current.contains(target) &&
+        !target.closest('[data-user-action-trigger="true"]')
+      ) {
+        setOpenUserActionMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenUserActionMenu(null);
+    };
+    const handleScrollOrResize = () => setOpenUserActionMenu(null);
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScrollOrResize, true);
+    window.addEventListener('resize', handleScrollOrResize);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener('resize', handleScrollOrResize);
+    };
+  }, [openUserActionMenu]);
 
   // Specific user full order history & lifetime spending modal state
   const [viewingUserOrders, setViewingUserOrders] = useState<User | null>(null);
@@ -4818,7 +4857,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                       <th className="px-4 py-3.5 text-right whitespace-nowrap w-40">Wallet Balance / Added</th>
                       <th className="px-4 py-3.5 whitespace-nowrap min-w-[160px]">Last Login Time</th>
                       <th className="px-4 py-3.5 text-center whitespace-nowrap w-24">Status</th>
-                      <th className="px-4 py-3.5 text-center whitespace-nowrap min-w-[240px]">Actions</th>
+                      <th className="px-4 py-3.5 text-center whitespace-nowrap min-w-[150px]">Actions</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${
@@ -4908,7 +4947,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           </span>
                         </td>
                         <td className="px-4 py-3 text-center whitespace-nowrap">
-                          <div className="flex items-center justify-center gap-1.5">
+                          <div className="flex items-center justify-center gap-2">
                             <button
                               onClick={() => handleViewUserOrders(u)}
                               className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 border border-amber-500/30 text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
@@ -4918,32 +4957,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                               <span>Orders ({u.ordersCount || 0})</span>
                             </button>
                             <button
-                              onClick={() => handleLoginAsUser(u)}
-                              disabled={loggingInAsUserId === u.id}
-                              className="px-2.5 py-1.5 rounded-lg bg-blue-600/20 text-blue-400 hover:bg-blue-600/30 border border-blue-500/30 text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
-                              title={`Click to direct login as user: ${u.email}`}
+                              type="button"
+                              data-user-action-trigger="true"
+                              aria-label={`More actions for ${u.email}`}
+                              aria-haspopup="menu"
+                              aria-expanded={openUserActionMenu?.user.id === u.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (openUserActionMenu?.user.id === u.id) {
+                                  setOpenUserActionMenu(null);
+                                  return;
+                                }
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const menuWidth = 192;
+                                const menuHeight = 186;
+                                const gap = 6;
+                                const left = Math.max(
+                                  12,
+                                  Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12)
+                                );
+                                const openUpward = rect.bottom + gap + menuHeight > window.innerHeight - 12;
+                                const top = openUpward
+                                  ? Math.max(12, rect.top - menuHeight - gap)
+                                  : rect.bottom + gap;
+                                setOpenUserActionMenu({ user: u, top, left });
+                              }}
+                              className={`p-1.5 rounded-lg border transition-all cursor-pointer active:scale-95 ${
+                                openUserActionMenu?.user.id === u.id
+                                  ? 'bg-white/15 border-white/25 text-white'
+                                  : adminTheme === 'light'
+                                  ? 'bg-gray-100 hover:bg-gray-200 border-gray-200 text-gray-700'
+                                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300 hover:text-white'
+                              }`}
+                              title="More actions"
                             >
-                              <LogIn className="w-3.5 h-3.5" />
-                              <span>{loggingInAsUserId === u.id ? 'Logging in...' : 'Login'}</span>
-                            </button>
-                            <button
-                              onClick={() => { setSelectedUser(u); setBalanceAction('add'); setBalanceInput(''); }}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 border border-emerald-500/20 text-xs font-bold cursor-pointer"
-                            >
-                              + Add
-                            </button>
-                            <button
-                              onClick={() => { setSelectedUser(u); setBalanceAction('deduct'); setBalanceInput(''); }}
-                              className="px-2.5 py-1.5 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 border border-rose-500/20 text-xs font-bold cursor-pointer"
-                              title={`Deduct funds from ${u.email}`}
-                            >
-                              - Deduct
-                            </button>
-                            <button
-                              onClick={() => handleToggleUserStatus(u.id, u.status)}
-                              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${u.status === 'active' ? 'bg-red-500/10 text-red-400 hover:bg-red-500/20' : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'}`}
-                            >
-                              {u.status === 'active' ? 'Suspend' : 'Activate'}
+                              <MoreVertical className="w-4 h-4" />
                             </button>
                           </div>
                         </td>
@@ -4952,6 +5000,94 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   </tbody>
                 </table>
               </div>
+              {openUserActionMenu && (
+                <div
+                  ref={(el) => {
+                    userActionMenuRef.current = el;
+                    if (el) {
+                      el.style.top = `${openUserActionMenu.top}px`;
+                      el.style.left = `${openUserActionMenu.left}px`;
+                    }
+                  }}
+                  role="menu"
+                  aria-label={`Actions for ${openUserActionMenu.user.email}`}
+                  className="fixed z-[100] w-48 rounded-xl border border-white/10 bg-[#12161f] p-1.5 shadow-2xl shadow-black/70 text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={loggingInAsUserId === openUserActionMenu.user.id}
+                    onClick={() => {
+                      const target = openUserActionMenu.user;
+                      setOpenUserActionMenu(null);
+                      handleLoginAsUser(target);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg text-left font-bold text-blue-400 hover:bg-blue-500/15 transition-colors cursor-pointer flex items-center gap-2.5 disabled:opacity-50"
+                    title={`Click to direct login as user: ${openUserActionMenu.user.email}`}
+                  >
+                    <LogIn className="w-4 h-4 shrink-0" />
+                    <span>{loggingInAsUserId === openUserActionMenu.user.id ? 'Logging in...' : 'Login'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = openUserActionMenu.user;
+                      setOpenUserActionMenu(null);
+                      setSelectedUser(target);
+                      setBalanceAction('add');
+                      setBalanceInput('');
+                    }}
+                    className="w-full px-3 py-2 rounded-lg text-left font-bold text-emerald-400 hover:bg-emerald-500/15 transition-colors cursor-pointer flex items-center gap-2.5"
+                  >
+                    <PlusCircle className="w-4 h-4 shrink-0" />
+                    <span>Add Balance</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = openUserActionMenu.user;
+                      setOpenUserActionMenu(null);
+                      setSelectedUser(target);
+                      setBalanceAction('deduct');
+                      setBalanceInput('');
+                    }}
+                    className="w-full px-3 py-2 rounded-lg text-left font-bold text-rose-400 hover:bg-rose-500/15 transition-colors cursor-pointer flex items-center gap-2.5"
+                    title={`Deduct funds from ${openUserActionMenu.user.email}`}
+                  >
+                    <MinusCircle className="w-4 h-4 shrink-0" />
+                    <span>Deduct Balance</span>
+                  </button>
+                  <div className="my-1 border-t border-white/10" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = openUserActionMenu.user;
+                      setOpenUserActionMenu(null);
+                      handleToggleUserStatus(target.id, target.status);
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg text-left font-bold transition-colors cursor-pointer flex items-center gap-2.5 ${
+                      openUserActionMenu.user.status === 'active'
+                        ? 'text-red-400 hover:bg-red-500/15'
+                        : 'text-emerald-400 hover:bg-emerald-500/15'
+                    }`}
+                  >
+                    {openUserActionMenu.user.status === 'active' ? (
+                      <>
+                        <Ban className="w-4 h-4 shrink-0" />
+                        <span>Suspend User</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle className="w-4 h-4 shrink-0" />
+                        <span>Activate User</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
               {filteredUsers.length > visibleAdminUsers.length && (
                 <div className="px-4 py-3 border-t border-white/5 flex items-center justify-between gap-2 text-xs">
                   <span className="text-gray-400">
