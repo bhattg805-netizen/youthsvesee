@@ -203,6 +203,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
       usersAdded: number;
       spend: number;
       cumulativeSpend: number;
+      cost?: number;
+      profit?: number;
+      profitMargin?: number;
+      trackedOrdersCount?: number;
       grossSales: number;
       refundedAmount: number;
       fundAdded: number;
@@ -4525,6 +4529,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   usersAdded: 0,
                   spend: 0,
                   cumulativeSpend: 0,
+                  cost: 0,
+                  profit: 0,
+                  profitMargin: 0,
+                  trackedOrdersCount: 0,
                   grossSales: 0,
                   refundedAmount: 0,
                   fundAdded: 0,
@@ -4536,14 +4544,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 (acc, m) => ({
                   usersAdded: acc.usersAdded + (Number(m.usersAdded) || 0),
                   spend: acc.spend + (Number(m.spend) || 0),
+                  cost: acc.cost + (Number(m.cost) || 0),
+                  profit: acc.profit + (Number(m.profit) || 0),
+                  trackedOrdersCount: acc.trackedOrdersCount + (Number(m.trackedOrdersCount) || 0),
                   refundedAmount: acc.refundedAmount + (Number(m.refundedAmount) || 0),
                   fundAdded: acc.fundAdded + (Number(m.fundAdded) || 0),
                   depositsCount: acc.depositsCount + (Number(m.depositsCount) || 0),
                   salesCount: acc.salesCount + (Number(m.salesCount) || 0),
                   totalOrdersCount: acc.totalOrdersCount + (Number(m.totalOrdersCount) || 0),
                 }),
-                { usersAdded: 0, spend: 0, refundedAmount: 0, fundAdded: 0, depositsCount: 0, salesCount: 0, totalOrdersCount: 0 }
+                {
+                  usersAdded: 0,
+                  spend: 0,
+                  cost: 0,
+                  profit: 0,
+                  trackedOrdersCount: 0,
+                  refundedAmount: 0,
+                  fundAdded: 0,
+                  depositsCount: 0,
+                  salesCount: 0,
+                  totalOrdersCount: 0,
+                }
               );
+              const totalMargin =
+                totals.spend > 0 && totals.trackedOrdersCount > 0
+                  ? (totals.profit / totals.spend) * 100
+                  : 0;
 
               return (
                 <div className="glass-card rounded-2xl border border-white/10 overflow-hidden">
@@ -4554,10 +4580,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                       </div>
                       <div className="min-w-0">
                         <h3 className="text-sm sm:text-base font-bold text-white truncate">
-                          Monthly Financial Report (Users, Spend, Funds &amp; Sales)
+                          Monthly Financial Report (Users, Spend, Profit, Funds &amp; Sales)
                         </h3>
                         <p className="text-[11px] text-gray-400">
-                          Month-by-month breakdown (IST) — har mahine kitne user add hue, kitna spend, total spend, fund aur sales
+                          Month-by-month breakdown (IST) — users, spend, total spend, profit, fund aur sales
                         </p>
                       </div>
                     </div>
@@ -4573,7 +4599,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                   </div>
 
                   {/* Current Month Highlight Cards */}
-                  <div className="p-4 sm:p-5 pb-3 grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-4 sm:p-5 pb-3 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
                     <div className="p-3.5 rounded-xl border border-purple-500/25 bg-purple-500/5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-gray-400 truncate">
@@ -4608,6 +4634,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                       </div>
                     </div>
 
+                    <div className="p-3.5 rounded-xl border border-lime-500/25 bg-lime-500/5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-gray-400 truncate">
+                          Profit (Est.)
+                        </span>
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded border uppercase tracking-wider bg-lime-500/15 text-lime-300 border-lime-500/30 shrink-0">
+                          {currentMonth.month.split(' ')[0]}
+                        </span>
+                      </div>
+                      <div className={`mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums ${(Number(currentMonth.profit) || 0) < 0 ? 'text-rose-400' : 'text-lime-400'}`}>
+                        {(Number(currentMonth.profit) || 0) < 0 ? '-' : ''}₹{Math.abs(Number(currentMonth.profit) || 0).toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                        Total Profit: ₹{totals.profit.toFixed(2)} · {(Number(currentMonth.profitMargin) || 0).toFixed(1)}%
+                      </div>
+                    </div>
+
                     <div className="p-3.5 rounded-xl border border-cyan-500/25 bg-cyan-500/5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-gray-400 truncate">
@@ -4625,7 +4668,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                       </div>
                     </div>
 
-                    <div className="p-3.5 rounded-xl border border-amber-500/25 bg-amber-500/5">
+                    <div className="p-3.5 rounded-xl border border-amber-500/25 bg-amber-500/5 col-span-2 md:col-span-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-gray-400 truncate">
                           Sales
@@ -4658,13 +4701,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
 
                   {/* Month-by-Month Table */}
                   <div className="overflow-x-auto touch-scroll-x">
-                    <table className="w-full min-w-[680px] text-left border-collapse">
+                    <table className="w-full min-w-[780px] text-left border-collapse">
                       <thead>
                         <tr className="border-y border-white/5 bg-white/[0.02] text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-gray-400">
                           <th className="px-4 sm:px-5 py-3">Month</th>
                           <th className="px-4 py-3 text-right">Users Added</th>
                           <th className="px-4 py-3 text-right">Monthly Spend</th>
                           <th className="px-4 py-3 text-right">Total Spend</th>
+                          <th className="px-4 py-3 text-right">Profit (Est.)</th>
                           <th className="px-4 py-3 text-right">Fund Added</th>
                           <th className="px-4 sm:px-5 py-3 text-right">Sales (Orders)</th>
                         </tr>
@@ -4673,6 +4717,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                         {visibleMonths.length > 0 ? (
                           visibleMonths.map((m) => {
                             const isCurrent = m.monthKey === stats.currentMonthKey;
+                            const mProfit = Number(m.profit) || 0;
+                            const mCost = Number(m.cost) || 0;
+                            const mMargin = Number(m.profitMargin) || 0;
                             return (
                               <tr key={m.monthKey} className="hover:bg-white/[0.03] transition-colors">
                                 <td className="px-4 sm:px-5 py-3 whitespace-nowrap">
@@ -4701,6 +4748,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                                   <div className="text-[10px] text-gray-500">cumulative</div>
                                 </td>
                                 <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  <div className={`font-bold ${mProfit < 0 ? 'text-rose-400' : 'text-lime-400'}`}>
+                                    {mProfit < 0 ? '-' : ''}₹{Math.abs(mProfit).toFixed(2)}
+                                  </div>
+                                  <div className="text-[10px] text-gray-500">
+                                    {(Number(m.trackedOrdersCount) || 0) > 0
+                                      ? `${mMargin.toFixed(1)}% · cost ₹${mCost.toFixed(2)}`
+                                      : 'no rate data'}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
                                   <div className="font-bold text-cyan-400">₹{(Number(m.fundAdded) || 0).toFixed(2)}</div>
                                   <div className="text-[10px] text-gray-500">
                                     {m.depositsCount} {m.depositsCount === 1 ? 'deposit' : 'deposits'}
@@ -4717,7 +4774,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           })
                         ) : (
                           <tr>
-                            <td colSpan={6} className="px-4 py-8 text-center text-xs text-gray-500">
+                            <td colSpan={7} className="px-4 py-8 text-center text-xs text-gray-500">
                               No monthly records yet.
                             </td>
                           </tr>
@@ -4735,6 +4792,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                             </td>
                             <td className="px-4 py-3 text-right font-mono tabular-nums text-white">
                               ₹{totals.spend.toFixed(2)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-lime-400">
+                              {totals.profit < 0 ? '-' : ''}₹{Math.abs(totals.profit).toFixed(2)}
+                              <span className="block text-[10px] font-normal text-gray-500">
+                                {totalMargin.toFixed(1)}% margin
+                              </span>
                             </td>
                             <td className="px-4 py-3 text-right font-mono tabular-nums text-cyan-400">
                               ₹{totals.fundAdded.toFixed(2)}

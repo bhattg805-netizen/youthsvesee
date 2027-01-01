@@ -5910,8 +5910,79 @@ router.get('/user/financial-report', requireAuth, async (req: AuthRequest, res) 
         spent: Math.round(item.spent * 100) / 100,
       }));
 
-    const monthlyBreakdown = Array.from(monthlyMap.values())
-      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
+    const allTimeMonthlyMap = new Map<
+      string,
+      {
+        month: string;
+        sortKey: string;
+        deposits: number;
+        depositsCount: number;
+        spent: number;
+        cumulativeSpend: number;
+        rewards: number;
+        orders: number;
+      }
+    >();
+    const touchAllTimeMonthly = (d: Date) => {
+      const sortKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      let entry = allTimeMonthlyMap.get(sortKey);
+      if (!entry) {
+        entry = {
+          month: d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
+          sortKey,
+          deposits: 0,
+          depositsCount: 0,
+          spent: 0,
+          cumulativeSpend: 0,
+          rewards: 0,
+          orders: 0,
+        };
+        allTimeMonthlyMap.set(sortKey, entry);
+      }
+      return entry;
+    };
+
+    for (const p of allPayments) {
+      const st = String(p.status || '').toLowerCase();
+      if (st !== 'completed' && st !== 'paid' && st !== 'success') continue;
+      if (String(p.paymentMethod || '') === 'Refund') continue;
+      const d = new Date(p.createdAt);
+      if (isNaN(d.getTime())) continue;
+      const entry = touchAllTimeMonthly(d);
+      entry.deposits += Number(p.amount) || 0;
+      entry.depositsCount += 1;
+    }
+
+    for (const o of allOrders) {
+      const st = String(o.status || '').toLowerCase();
+      if (st === 'cancelled' || st === 'refunded') continue;
+      const d = new Date(o.createdAt);
+      if (isNaN(d.getTime())) continue;
+      const entry = touchAllTimeMonthly(d);
+      entry.spent += Number(o.charge) || 0;
+      entry.orders += 1;
+    }
+
+    for (const r of allRewards) {
+      const amt = Number(r.amount) || 0;
+      if (amt <= 0) continue;
+      const d = new Date(r.createdAt);
+      if (isNaN(d.getTime())) continue;
+      touchAllTimeMonthly(d).rewards += amt;
+    }
+
+    const chronologicalMonthly = Array.from(allTimeMonthlyMap.values()).sort((a, b) =>
+      a.sortKey.localeCompare(b.sortKey)
+    );
+    let runningUserSpend = 0;
+    for (const row of chronologicalMonthly) {
+      runningUserSpend += row.spent;
+      row.cumulativeSpend = Math.round(runningUserSpend * 100) / 100;
+    }
+
+    const monthlyBreakdown = chronologicalMonthly
+      .slice()
+      .reverse()
       .slice(0, 12)
       .map(({ sortKey: _sk, ...rest }) => ({
         ...rest,
@@ -7755,6 +7826,7 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       allOrdersForMonthly,
       allDepositsForMonthly,
       allUsersForMonthly,
+      allServicesForCost,
     ] = await Promise.all([
       db
         .select({ count: sql<number>`count(*)` })
@@ -7793,6 +7865,8 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
         totalPendingAmount: sql<number>`COALESCE(sum(${payments.amount}), 0)`,
       }).from(payments).where(sql`LOWER(${payments.status}) = 'pending'`),
       db.select({
+        serviceId: orders.serviceId,
+        quantity: orders.quantity,
         charge: orders.charge,
         status: orders.status,
         createdAt: orders.createdAt,
@@ -7810,7 +7884,23 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
         })
         .from(users)
         .where(sql`LOWER(COALESCE(${users.email}, '')) NOT LIKE 'eyj%' AND LOWER(COALESCE(${users.email}, '')) != 'undefined'`),
+      db
+        .select({
+          id: services.id,
+          providerRate: services.providerRate,
+          profitPercent: services.profitPercent,
+        })
+        .from(services)
+        .catch(() => [] as Array<{ id: number; providerRate: number | null; profitPercent: number | null }>),
     ]);
+
+    const serviceCostMap = new Map<number, { providerRate: number | null; profitPercent: number | null }>();
+    for (const srv of (allServicesForCost as Array<{ id: number; providerRate: number | null; profitPercent: number | null }>)) {
+      serviceCostMap.set(Number(srv.id), {
+        providerRate: srv.providerRate !== null && srv.providerRate !== undefined ? Number(srv.providerRate) : null,
+        profitPercent: srv.profitPercent !== null && srv.profitPercent !== undefined ? Number(srv.profitPercent) : null,
+      });
+    }
 
     const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const getIstMonthInfo = (rawDate: any) => {
@@ -7831,6 +7921,10 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       usersAdded: number;
       spend: number;
       cumulativeSpend: number;
+      cost: number;
+      profit: number;
+      profitMargin: number;
+      trackedOrdersCount: number;
       grossSales: number;
       refundedAmount: number;
       fundAdded: number;
@@ -7848,6 +7942,10 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
           usersAdded: 0,
           spend: 0,
           cumulativeSpend: 0,
+          cost: 0,
+          profit: 0,
+          profitMargin: 0,
+          trackedOrdersCount: 0,
           grossSales: 0,
           refundedAmount: 0,
           fundAdded: 0,
@@ -7876,6 +7974,7 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       if (!info) continue;
       const row = touchMonth(info);
       const charge = Number(ord.charge) || 0;
+      const qty = Math.max(0, Number(ord.quantity) || 0);
       const statusLower = String(ord.status || '').toLowerCase();
       row.totalOrdersCount += 1;
       row.grossSales += charge;
@@ -7884,6 +7983,20 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       } else {
         row.spend += charge;
         row.salesCount += 1;
+        const costMeta = ord.serviceId ? serviceCostMap.get(Number(ord.serviceId)) : undefined;
+        if (costMeta) {
+          if (costMeta.providerRate !== null && Number.isFinite(costMeta.providerRate) && costMeta.providerRate > 0 && qty > 0) {
+            const ordCost = (costMeta.providerRate * qty) / 1000;
+            row.cost += ordCost;
+            row.profit += charge - ordCost;
+            row.trackedOrdersCount += 1;
+          } else if (costMeta.profitPercent !== null && Number.isFinite(costMeta.profitPercent) && costMeta.profitPercent > 0) {
+            const ordCost = charge / (1 + costMeta.profitPercent / 100);
+            row.cost += ordCost;
+            row.profit += charge - ordCost;
+            row.trackedOrdersCount += 1;
+          }
+        }
       }
     }
 
@@ -7902,6 +8015,7 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
     for (const m of chronological) {
       runningSpend += m.spend;
       m.cumulativeSpend = Math.round(runningSpend * 100) / 100;
+      m.profitMargin = m.spend > 0 && m.trackedOrdersCount > 0 ? Math.round((m.profit / m.spend) * 1000) / 10 : 0;
     }
 
     const monthlyStats = chronological
@@ -7910,6 +8024,8 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       .map((m) => ({
         ...m,
         spend: Math.round(m.spend * 100) / 100,
+        cost: Math.round(m.cost * 100) / 100,
+        profit: Math.round(m.profit * 100) / 100,
         grossSales: Math.round(m.grossSales * 100) / 100,
         refundedAmount: Math.round(m.refundedAmount * 100) / 100,
         fundAdded: Math.round(m.fundAdded * 100) / 100,

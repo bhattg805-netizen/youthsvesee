@@ -18,6 +18,10 @@ export interface MonthlyStatRow {
   usersAdded?: number;
   spend: number;
   cumulativeSpend?: number;
+  cost?: number;
+  profit?: number;
+  profitMargin?: number;
+  trackedOrdersCount?: number;
   grossSales: number;
   refundedAmount: number;
   fundAdded: number;
@@ -43,6 +47,7 @@ export const AdminMonthlyTrendChart: React.FC<AdminMonthlyTrendChartProps> = ({ 
         month: row.month.replace(/\s+(\d{4})$/, (_, y) => ` '${y.slice(2)}`),
         fullMonth: row.month,
         spend: Math.round(spend * 100) / 100,
+        profit: Math.round((Number(row.profit) || 0) * 100) / 100,
         fundAdded: Math.round((Number(row.fundAdded) || 0) * 100) / 100,
         cumulativeSpend: Math.round((Number(row.cumulativeSpend ?? runningSpend) || 0) * 100) / 100,
         usersAdded: Number(row.usersAdded) || 0,
@@ -113,6 +118,8 @@ export const AdminMonthlyTrendChart: React.FC<AdminMonthlyTrendChartProps> = ({ 
                     const label =
                       name === 'spend'
                         ? 'Monthly Spend'
+                        : name === 'profit'
+                        ? 'Est. Profit'
                         : name === 'fundAdded'
                         ? 'Fund Added'
                         : 'Total Spend (Cumulative)';
@@ -124,13 +131,16 @@ export const AdminMonthlyTrendChart: React.FC<AdminMonthlyTrendChartProps> = ({ 
                   formatter={(value) =>
                     value === 'spend'
                       ? 'Monthly Spend'
+                      : value === 'profit'
+                      ? 'Profit'
                       : value === 'fundAdded'
                       ? 'Fund Added'
                       : 'Total Spend (Cumulative)'
                   }
                 />
-                <Bar dataKey="spend" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={28} />
-                <Bar dataKey="fundAdded" fill="#06b6d4" radius={[4, 4, 0, 0]} maxBarSize={28} />
+                <Bar dataKey="spend" fill="#10b981" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Bar dataKey="profit" fill="#22c55e" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Bar dataKey="fundAdded" fill="#06b6d4" radius={[4, 4, 0, 0]} maxBarSize={24} />
                 <Line
                   type="monotone"
                   dataKey="cumulativeSpend"

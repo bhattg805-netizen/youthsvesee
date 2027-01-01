@@ -15,12 +15,15 @@ import {
 } from 'lucide-react';
 import {
   ResponsiveContainer,
+  ComposedChart,
   BarChart,
   Bar,
+  Line,
   XAxis,
   YAxis,
   Tooltip,
   CartesianGrid,
+  Legend,
 } from 'recharts';
 
 type ReportRange = '7d' | '30d' | '90d' | 'all';
@@ -48,7 +51,9 @@ interface DailySeriesPoint {
 interface MonthlyPoint {
   month: string;
   deposits: number;
+  depositsCount?: number;
   spent: number;
+  cumulativeSpend?: number;
   rewards: number;
   orders: number;
 }
@@ -178,6 +183,40 @@ export const UserFinancialReportsTab: React.FC<UserFinancialReportsTabProps> = (
     () => categoryRows.reduce((max, item) => Math.max(max, Number(item.totalSpent) || 0), 0),
     [categoryRows]
   );
+
+  const monthlyChartData = useMemo(() => {
+    const rows = report?.monthlyBreakdown || [];
+    // API returns newest-first; reverse so the graph reads oldest -> newest left-to-right
+    const chronological = [...rows].reverse();
+    let runningSpend = 0;
+    return chronological.map((m) => {
+      const spend = Number(m.spent) || 0;
+      runningSpend += spend;
+      return {
+        month: m.month.replace(/\s+(\d{4})$/, (_, y) => ` '${y.slice(2)}`),
+        fullMonth: m.month,
+        deposits: Math.round((Number(m.deposits) || 0) * 100) / 100,
+        spent: Math.round(spend * 100) / 100,
+        cumulativeSpend: Math.round((Number(m.cumulativeSpend ?? runningSpend) || 0) * 100) / 100,
+        depositsCount: Number(m.depositsCount) || 0,
+        orders: Number(m.orders) || 0,
+      };
+    });
+  }, [report?.monthlyBreakdown]);
+
+  const monthlyTotals = useMemo(() => {
+    const rows = report?.monthlyBreakdown || [];
+    return rows.reduce(
+      (acc, m) => ({
+        deposits: acc.deposits + (Number(m.deposits) || 0),
+        depositsCount: acc.depositsCount + (Number(m.depositsCount) || 0),
+        spent: acc.spent + (Number(m.spent) || 0),
+        rewards: acc.rewards + (Number(m.rewards) || 0),
+        orders: acc.orders + (Number(m.orders) || 0),
+      }),
+      { deposits: 0, depositsCount: 0, spent: 0, rewards: 0, orders: 0 }
+    );
+  }, [report?.monthlyBreakdown]);
 
   const handleExportCsv = () => {
     if (!filteredLedger.length) {
@@ -507,20 +546,138 @@ export const UserFinancialReportsTab: React.FC<UserFinancialReportsTabProps> = (
             </div>
           </div>
 
-          {/* Monthly Summary */}
+          {/* Monthly Summary & Graph */}
           {report && report.monthlyBreakdown.length > 0 && (
-            <div className={`p-4 sm:p-5 rounded-3xl border ${cardBase}`}>
-              <div className="flex items-center gap-2 mb-3">
-                <Calendar className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-black">Monthly Breakdown</h3>
+            <div className={`p-4 sm:p-5 rounded-3xl border space-y-4 ${cardBase}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-cyan-400" />
+                  <div>
+                    <h3 className="text-sm font-black">Monthly Fund Added, Spend &amp; Total Spend</h3>
+                    <p className="text-[11px] text-gray-400">
+                      Every month&apos;s wallet deposits, spending, cumulative total spend &amp; trend graph
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                  <span className={`px-2.5 py-1 rounded-lg border font-mono ${subCardBase} text-emerald-400`}>
+                    Added: {formatAmount(monthlyTotals.deposits)}
+                  </span>
+                  <span className={`px-2.5 py-1 rounded-lg border font-mono ${subCardBase} text-amber-400`}>
+                    Total Spend: {formatAmount(monthlyTotals.spent)}
+                  </span>
+                </div>
               </div>
+
+              {/* Monthly Highlight Strip (Latest Month) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className={`p-3 rounded-2xl border ${subCardBase}`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    {report.monthlyBreakdown[0].month} · Fund Added
+                  </div>
+                  <div className="mt-1 text-base sm:text-lg font-black font-mono text-emerald-400">
+                    +{formatAmount(report.monthlyBreakdown[0].deposits)}
+                  </div>
+                  <div className="text-[10px] text-gray-400">
+                    {report.monthlyBreakdown[0].depositsCount || 0}{' '}
+                    {(report.monthlyBreakdown[0].depositsCount || 0) === 1 ? 'deposit' : 'deposits'}
+                  </div>
+                </div>
+                <div className={`p-3 rounded-2xl border ${subCardBase}`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    {report.monthlyBreakdown[0].month} · Spent
+                  </div>
+                  <div className="mt-1 text-base sm:text-lg font-black font-mono text-amber-400">
+                    {formatAmount(report.monthlyBreakdown[0].spent)}
+                  </div>
+                  <div className="text-[10px] text-gray-400">
+                    {report.monthlyBreakdown[0].orders}{' '}
+                    {report.monthlyBreakdown[0].orders === 1 ? 'order' : 'orders'}
+                  </div>
+                </div>
+                <div className={`p-3 rounded-2xl border ${subCardBase}`}>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    Total Spend (Cumulative)
+                  </div>
+                  <div className="mt-1 text-base sm:text-lg font-black font-mono text-cyan-400">
+                    {formatAmount(report.monthlyBreakdown[0].cumulativeSpend ?? monthlyTotals.spent)}
+                  </div>
+                  <div className="text-[10px] text-gray-400">
+                    Across {report.monthlyBreakdown.length}{' '}
+                    {report.monthlyBreakdown.length === 1 ? 'month' : 'months'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Interactive Monthly Graph */}
+              <div className={`p-3 sm:p-4 rounded-2xl border ${subCardBase}`}>
+                <div className="h-60 sm:h-64 w-full min-w-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart data={monthlyChartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#2A2A2A' : '#E5E7EB'} />
+                      <XAxis
+                        dataKey="month"
+                        tick={{ fontSize: 10, fill: isDarkMode ? '#9CA3AF' : '#6B7280' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 10, fill: isDarkMode ? '#9CA3AF' : '#6B7280' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          backgroundColor: isDarkMode ? '#181818' : '#FFFFFF',
+                          borderColor: isDarkMode ? '#333' : '#E5E7EB',
+                          borderRadius: '12px',
+                          fontSize: '12px',
+                        }}
+                        labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullMonth || _label}
+                        formatter={(value: any, name: any) => {
+                          const label =
+                            name === 'deposits'
+                              ? 'Fund Added'
+                              : name === 'spent'
+                              ? 'Monthly Spend'
+                              : 'Total Spend (Cumulative)';
+                          return [formatAmount(Number(value) || 0), label];
+                        }}
+                      />
+                      <Legend
+                        wrapperStyle={{ fontSize: '11px' }}
+                        formatter={(value) =>
+                          value === 'deposits'
+                            ? 'Fund Added'
+                            : value === 'spent'
+                            ? 'Monthly Spend'
+                            : 'Total Spend'
+                        }
+                      />
+                      <Bar dataKey="deposits" fill="#10B981" radius={[5, 5, 0, 0]} maxBarSize={28} />
+                      <Bar dataKey="spent" fill="#F59E0B" radius={[5, 5, 0, 0]} maxBarSize={28} />
+                      <Line
+                        type="monotone"
+                        dataKey="cumulativeSpend"
+                        stroke="#06B6D4"
+                        strokeWidth={2.5}
+                        dot={{ r: 3, fill: '#06B6D4' }}
+                        activeDot={{ r: 5 }}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Monthly Table */}
               <div className="overflow-x-auto touch-scroll-x">
-                <table className="w-full min-w-[520px] text-left text-xs border-collapse">
+                <table className="w-full min-w-[600px] text-left text-xs border-collapse">
                   <thead>
                     <tr className={`border-b text-[11px] font-extrabold uppercase tracking-wider text-gray-400 ${isDarkMode ? 'border-[#262626]' : 'border-gray-200'}`}>
                       <th className="py-2.5 px-3">Month</th>
-                      <th className="py-2.5 px-3 text-right">Deposits</th>
-                      <th className="py-2.5 px-3 text-right">Spent</th>
+                      <th className="py-2.5 px-3 text-right">Fund Added</th>
+                      <th className="py-2.5 px-3 text-right">Monthly Spend</th>
+                      <th className="py-2.5 px-3 text-right">Total Spend</th>
                       <th className="py-2.5 px-3 text-right">Rewards</th>
                       <th className="py-2.5 px-3 text-right">Orders</th>
                     </tr>
@@ -528,20 +685,50 @@ export const UserFinancialReportsTab: React.FC<UserFinancialReportsTabProps> = (
                   <tbody className={`divide-y ${isDarkMode ? 'divide-[#232323]' : 'divide-gray-100'}`}>
                     {report.monthlyBreakdown.map((m) => (
                       <tr key={m.month}>
-                        <td className="py-2.5 px-3 font-bold">{m.month}</td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">
-                          +{formatAmount(m.deposits)}
+                        <td className="py-2.5 px-3 font-bold whitespace-nowrap">{m.month}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div className="font-bold text-emerald-400">+{formatAmount(m.deposits)}</div>
+                          {typeof m.depositsCount === 'number' && m.depositsCount > 0 && (
+                            <div className="text-[10px] text-gray-400">
+                              {m.depositsCount} {m.depositsCount === 1 ? 'deposit' : 'deposits'}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400">
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-amber-400 whitespace-nowrap">
                           -{formatAmount(m.spent)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-purple-400">
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-cyan-400 whitespace-nowrap">
+                          {formatAmount(m.cumulativeSpend ?? m.spent)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-purple-400 whitespace-nowrap">
                           +{formatAmount(m.rewards)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-gray-400">{m.orders}</td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-gray-400 whitespace-nowrap">
+                          {m.orders}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr className={`border-t font-bold ${isDarkMode ? 'border-[#333] bg-white/[0.03]' : 'border-gray-200 bg-gray-50'}`}>
+                      <td className="py-2.5 px-3">Total ({report.monthlyBreakdown.length} mo)</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-400 whitespace-nowrap">
+                        +{formatAmount(monthlyTotals.deposits)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-400 whitespace-nowrap">
+                        -{formatAmount(monthlyTotals.spent)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-cyan-400 whitespace-nowrap">
+                        {formatAmount(report.monthlyBreakdown[0]?.cumulativeSpend ?? monthlyTotals.spent)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-purple-400 whitespace-nowrap">
+                        +{formatAmount(monthlyTotals.rewards)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-gray-400 whitespace-nowrap">
+                        {monthlyTotals.orders}
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
