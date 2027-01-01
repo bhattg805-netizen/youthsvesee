@@ -105,13 +105,14 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   PKR: '₨',
 };
 
-const KNOWN_PLATFORMS = ['tiktok', 'instagram', 'youtube', 'telegram', 'facebook', 'spotify', 'twitter'] as const;
+const KNOWN_PLATFORMS = ['tiktok', 'instagram', 'youtube', 'telegram', 'facebook', 'spotify', 'twitter', 'whatsapp'] as const;
 const RE_FB_WORD = /\bfb\b/i;
 const RE_FB_NON_ALNUM = /(?:^|[^a-z0-9])fb(?:[^a-z0-9]|$)/i;
 const RE_IG_WORD = /\big\b/i;
 const RE_YT_WORD = /\byt\b/i;
 const RE_TG_WORD = /\btg\b/i;
 const RE_TT_WORD = /\btt\b/i;
+const RE_WA_WORD = /\bwa\b/i;
 const RE_X_EXACT = /^x$/i;
 const RE_X_PREFIX = /^x\s*[-–/|:(]/i;
 const RE_X_PAREN = /\(\s*x\s*\)/i;
@@ -191,6 +192,20 @@ function matchesRawPlatformTokenFast(t: string, p: string): boolean {
   }
   if (p === 'spotify') {
     return t.includes('spotify');
+  }
+  if (p === 'whatsapp') {
+    return (
+      t.includes('whatsapp') ||
+      t.includes('whats app') ||
+      t.includes('whats-app') ||
+      t.includes('wa.me') ||
+      RE_WA_WORD.test(t) ||
+      t.includes('[wa') ||
+      t.includes('(wa') ||
+      t.includes('wa-') ||
+      t.includes('wa_') ||
+      t.includes('wa/')
+    );
   }
   return t.includes(p);
 }
@@ -1850,6 +1865,7 @@ export const UserDashboard: React.FC<UserDashboardProps> = ({
     { id: 'Facebook', label: 'Facebook', icon: FacebookIcon, color: 'from-blue-600 to-blue-700', activeBg: 'bg-gradient-to-r from-blue-600 to-blue-800', iconColor: 'text-[#1877F2]' },
     { id: 'Spotify', label: 'Spotify', icon: SpotifyIcon, color: 'from-emerald-500 to-green-600', activeBg: 'bg-gradient-to-r from-emerald-600 to-green-700', iconColor: 'text-[#1DB954]' },
     { id: 'Twitter', label: 'Twitter / 𝕏', icon: TwitterXIcon, color: 'from-sky-500 to-blue-600', activeBg: 'bg-gradient-to-r from-[#1DA1F2] to-[#0284C7]', iconColor: 'text-[#1DA1F2]' },
+    { id: 'WhatsApp', label: 'WhatsApp', icon: WhatsAppIcon, color: 'from-emerald-500 to-green-600', activeBg: 'bg-gradient-to-r from-[#25D366] to-[#128C7E]', iconColor: 'text-[#25D366]' },
   ];
 
   // Navigation Items
