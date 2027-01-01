@@ -7752,6 +7752,9 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       todayPayments,
       orderStatuses,
       pendingDeposits,
+      allOrdersForMonthly,
+      allDepositsForMonthly,
+      allUsersForMonthly,
     ] = await Promise.all([
       db
         .select({ count: sql<number>`count(*)` })
@@ -7789,7 +7792,128 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
         count: sql<number>`count(*)`,
         totalPendingAmount: sql<number>`COALESCE(sum(${payments.amount}), 0)`,
       }).from(payments).where(sql`LOWER(${payments.status}) = 'pending'`),
+      db.select({
+        charge: orders.charge,
+        status: orders.status,
+        createdAt: orders.createdAt,
+      }).from(orders),
+      db.select({
+        amount: payments.amount,
+        createdAt: payments.createdAt,
+      }).from(payments).where(and(
+        sql`LOWER(${payments.status}) IN ('completed', 'success')`,
+        sql`COALESCE(${payments.paymentMethod}, '') != 'Refund'`
+      )),
+      db
+        .select({
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(sql`LOWER(COALESCE(${users.email}, '')) NOT LIKE 'eyj%' AND LOWER(COALESCE(${users.email}, '')) != 'undefined'`),
     ]);
+
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const getIstMonthInfo = (rawDate: any) => {
+      const d = new Date(rawDate);
+      if (isNaN(d.getTime())) return null;
+      const istDate = new Date(d.getTime() + istOffsetMs);
+      const year = istDate.getUTCFullYear();
+      const monthIdx = istDate.getUTCMonth();
+      return {
+        key: `${year}-${String(monthIdx + 1).padStart(2, '0')}`,
+        label: `${MONTH_NAMES[monthIdx]} ${year}`,
+      };
+    };
+
+    const monthlyMap = new Map<string, {
+      monthKey: string;
+      month: string;
+      usersAdded: number;
+      spend: number;
+      cumulativeSpend: number;
+      grossSales: number;
+      refundedAmount: number;
+      fundAdded: number;
+      depositsCount: number;
+      salesCount: number;
+      totalOrdersCount: number;
+    }>();
+
+    const touchMonth = (info: { key: string; label: string }) => {
+      let row = monthlyMap.get(info.key);
+      if (!row) {
+        row = {
+          monthKey: info.key,
+          month: info.label,
+          usersAdded: 0,
+          spend: 0,
+          cumulativeSpend: 0,
+          grossSales: 0,
+          refundedAmount: 0,
+          fundAdded: 0,
+          depositsCount: 0,
+          salesCount: 0,
+          totalOrdersCount: 0,
+        };
+        monthlyMap.set(info.key, row);
+      }
+      return row;
+    };
+
+    const currentMonthInfo = getIstMonthInfo(now);
+    if (currentMonthInfo) {
+      touchMonth(currentMonthInfo);
+    }
+
+    for (const usr of allUsersForMonthly) {
+      const info = getIstMonthInfo(usr.createdAt);
+      if (!info) continue;
+      touchMonth(info).usersAdded += 1;
+    }
+
+    for (const ord of allOrdersForMonthly) {
+      const info = getIstMonthInfo(ord.createdAt);
+      if (!info) continue;
+      const row = touchMonth(info);
+      const charge = Number(ord.charge) || 0;
+      const statusLower = String(ord.status || '').toLowerCase();
+      row.totalOrdersCount += 1;
+      row.grossSales += charge;
+      if (statusLower === 'cancelled' || statusLower === 'refunded') {
+        row.refundedAmount += charge;
+      } else {
+        row.spend += charge;
+        row.salesCount += 1;
+      }
+    }
+
+    for (const pay of allDepositsForMonthly) {
+      const info = getIstMonthInfo(pay.createdAt);
+      if (!info) continue;
+      const row = touchMonth(info);
+      row.fundAdded += Number(pay.amount) || 0;
+      row.depositsCount += 1;
+    }
+
+    const chronological = Array.from(monthlyMap.values()).sort((a, b) =>
+      a.monthKey.localeCompare(b.monthKey)
+    );
+    let runningSpend = 0;
+    for (const m of chronological) {
+      runningSpend += m.spend;
+      m.cumulativeSpend = Math.round(runningSpend * 100) / 100;
+    }
+
+    const monthlyStats = chronological
+      .slice()
+      .reverse()
+      .map((m) => ({
+        ...m,
+        spend: Math.round(m.spend * 100) / 100,
+        grossSales: Math.round(m.grossSales * 100) / 100,
+        refundedAmount: Math.round(m.refundedAmount * 100) / 100,
+        fundAdded: Math.round(m.fundAdded * 100) / 100,
+      }));
 
     res.json({
       usersCount: Number(totalUsers[0]?.count || 0),
@@ -7803,6 +7927,8 @@ router.get('/admin/stats', requireAdmin, async (req: AuthRequest, res) => {
       pendingDepositsCount: Number(pendingDeposits[0]?.count || 0),
       pendingDepositsAmount: Number(pendingDeposits[0]?.totalPendingAmount || 0),
       statusChart: orderStatuses,
+      currentMonthKey: currentMonthInfo?.key || '',
+      monthlyStats,
     });
   } catch (error) {
     console.error('Error fetching admin stats:', error);

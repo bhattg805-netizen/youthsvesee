@@ -87,6 +87,9 @@ import { clampDiscountPercent, getDiscountedRate, formatDiscountLabel } from '..
 const AdminAnalyticsCharts = lazy(() =>
   import('./AdminAnalyticsCharts.tsx').then((m) => ({ default: m.AdminAnalyticsCharts }))
 );
+const AdminMonthlyTrendChart = lazy(() =>
+  import('./AdminMonthlyTrendChart.tsx').then((m) => ({ default: m.AdminMonthlyTrendChart }))
+);
 const BharatPePaymentsLedger = lazy(() =>
   import('./BharatPePaymentsLedger.tsx').then((m) => ({ default: m.BharatPePaymentsLedger }))
 );
@@ -193,7 +196,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
     pendingDepositsCount: 0,
     pendingDepositsAmount: 0,
     statusChart: [] as { status: string; count: number }[],
+    currentMonthKey: '',
+    monthlyStats: [] as {
+      monthKey: string;
+      month: string;
+      usersAdded: number;
+      spend: number;
+      cumulativeSpend: number;
+      grossSales: number;
+      refundedAmount: number;
+      fundAdded: number;
+      depositsCount: number;
+      salesCount: number;
+      totalOrdersCount: number;
+    }[],
   });
+  const [showAllMonths, setShowAllMonths] = useState(false);
 
   // Main data states
   const [usersList, setUsersList] = useState<User[]>([]);
@@ -978,6 +996,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
         setStats({
           ...data,
           usersCount: syncedUsersCount !== null ? syncedUsersCount : Number(data?.usersCount || 0),
+          currentMonthKey: typeof data?.currentMonthKey === 'string' ? data.currentMonthKey : '',
+          monthlyStats: Array.isArray(data?.monthlyStats) ? data.monthlyStats : [],
         });
         setLastStatsRefresh(new Date());
       } else {
@@ -4492,6 +4512,250 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                 </div>
               ))}
             </div>
+
+            {/* Monthly Spend, Fund Added & Sales Report */}
+            {(() => {
+              const allMonths = Array.isArray(stats.monthlyStats) ? stats.monthlyStats : [];
+              const visibleMonths = showAllMonths ? allMonths : allMonths.slice(0, 6);
+              const currentMonth =
+                allMonths.find((m) => m.monthKey === stats.currentMonthKey) ||
+                allMonths[0] || {
+                  monthKey: '',
+                  month: 'This Month',
+                  usersAdded: 0,
+                  spend: 0,
+                  cumulativeSpend: 0,
+                  grossSales: 0,
+                  refundedAmount: 0,
+                  fundAdded: 0,
+                  depositsCount: 0,
+                  salesCount: 0,
+                  totalOrdersCount: 0,
+                };
+              const totals = allMonths.reduce(
+                (acc, m) => ({
+                  usersAdded: acc.usersAdded + (Number(m.usersAdded) || 0),
+                  spend: acc.spend + (Number(m.spend) || 0),
+                  refundedAmount: acc.refundedAmount + (Number(m.refundedAmount) || 0),
+                  fundAdded: acc.fundAdded + (Number(m.fundAdded) || 0),
+                  depositsCount: acc.depositsCount + (Number(m.depositsCount) || 0),
+                  salesCount: acc.salesCount + (Number(m.salesCount) || 0),
+                  totalOrdersCount: acc.totalOrdersCount + (Number(m.totalOrdersCount) || 0),
+                }),
+                { usersAdded: 0, spend: 0, refundedAmount: 0, fundAdded: 0, depositsCount: 0, salesCount: 0, totalOrdersCount: 0 }
+              );
+
+              return (
+                <div className="glass-card rounded-2xl border border-white/10 overflow-hidden">
+                  <div className="p-4 sm:p-5 border-b border-white/5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/20 shrink-0">
+                        <Calendar className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                          Monthly Financial Report (Users, Spend, Funds &amp; Sales)
+                        </h3>
+                        <p className="text-[11px] text-gray-400">
+                          Month-by-month breakdown (IST) — har mahine kitne user add hue, kitna spend, total spend, fund aur sales
+                        </p>
+                      </div>
+                    </div>
+                    {allMonths.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllMonths((prev) => !prev)}
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200 transition-colors cursor-pointer"
+                      >
+                        {showAllMonths ? 'Show Last 6 Months' : `Show All (${allMonths.length})`}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Current Month Highlight Cards */}
+                  <div className="p-4 sm:p-5 pb-3 grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-xl border border-purple-500/25 bg-purple-500/5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-gray-400 truncate">
+                          Users Added
+                        </span>
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded border uppercase tracking-wider bg-purple-500/15 text-purple-300 border-purple-500/30 shrink-0">
+                          {currentMonth.month.split(' ')[0]}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-purple-400">
+                        +{currentMonth.usersAdded || 0}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                        Total users: {usersLoaded ? usersList.length : stats.usersCount}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-emerald-500/25 bg-emerald-500/5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-gray-400 truncate">
+                          Monthly Spend
+                        </span>
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded border uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border-emerald-500/30 shrink-0">
+                          {currentMonth.month.split(' ')[0]}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-emerald-400">
+                        ₹{(Number(currentMonth.spend) || 0).toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                        Total Spend: ₹{totals.spend.toFixed(2)}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-cyan-500/25 bg-cyan-500/5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-gray-400 truncate">
+                          Fund Added
+                        </span>
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded border uppercase tracking-wider bg-cyan-500/15 text-cyan-300 border-cyan-500/30 shrink-0">
+                          {currentMonth.month.split(' ')[0]}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-cyan-400">
+                        ₹{(Number(currentMonth.fundAdded) || 0).toFixed(2)}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                        {currentMonth.depositsCount} completed {currentMonth.depositsCount === 1 ? 'deposit' : 'deposits'}
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-amber-500/25 bg-amber-500/5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-gray-400 truncate">
+                          Sales
+                        </span>
+                        <span className="text-[9px] font-black px-1.5 py-0.5 rounded border uppercase tracking-wider bg-amber-500/15 text-amber-300 border-amber-500/30 shrink-0">
+                          {currentMonth.month.split(' ')[0]}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 text-lg sm:text-xl font-bold font-mono tabular-nums text-amber-400">
+                        {currentMonth.salesCount} {currentMonth.salesCount === 1 ? 'Order' : 'Orders'}
+                      </div>
+                      <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                        {currentMonth.totalOrdersCount} total · ₹{(Number(currentMonth.grossSales) || 0).toFixed(2)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Interactive Monthly Trend Graph */}
+                  <Suspense
+                    fallback={
+                      <div className="px-4 sm:px-5 pb-4">
+                        <div className="h-[240px] rounded-xl border border-white/5 bg-white/[0.02] flex items-center justify-center text-xs text-gray-400">
+                          Loading monthly graph...
+                        </div>
+                      </div>
+                    }
+                  >
+                    <AdminMonthlyTrendChart monthlyStats={allMonths} />
+                  </Suspense>
+
+                  {/* Month-by-Month Table */}
+                  <div className="overflow-x-auto touch-scroll-x">
+                    <table className="w-full min-w-[680px] text-left border-collapse">
+                      <thead>
+                        <tr className="border-y border-white/5 bg-white/[0.02] text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                          <th className="px-4 sm:px-5 py-3">Month</th>
+                          <th className="px-4 py-3 text-right">Users Added</th>
+                          <th className="px-4 py-3 text-right">Monthly Spend</th>
+                          <th className="px-4 py-3 text-right">Total Spend</th>
+                          <th className="px-4 py-3 text-right">Fund Added</th>
+                          <th className="px-4 sm:px-5 py-3 text-right">Sales (Orders)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5 text-xs">
+                        {visibleMonths.length > 0 ? (
+                          visibleMonths.map((m) => {
+                            const isCurrent = m.monthKey === stats.currentMonthKey;
+                            return (
+                              <tr key={m.monthKey} className="hover:bg-white/[0.03] transition-colors">
+                                <td className="px-4 sm:px-5 py-3 whitespace-nowrap">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-semibold text-white">{m.month}</span>
+                                    {isCurrent && (
+                                      <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 uppercase">
+                                        Current
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  <span className="font-bold text-purple-400">+{Number(m.usersAdded) || 0}</span>
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  <div className="font-bold text-emerald-400">₹{(Number(m.spend) || 0).toFixed(2)}</div>
+                                  {m.refundedAmount > 0 && (
+                                    <div className="text-[10px] text-gray-500">
+                                      -₹{m.refundedAmount.toFixed(2)} refunded
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  <div className="font-bold text-white">₹{(Number(m.cumulativeSpend) || 0).toFixed(2)}</div>
+                                  <div className="text-[10px] text-gray-500">cumulative</div>
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  <div className="font-bold text-cyan-400">₹{(Number(m.fundAdded) || 0).toFixed(2)}</div>
+                                  <div className="text-[10px] text-gray-500">
+                                    {m.depositsCount} {m.depositsCount === 1 ? 'deposit' : 'deposits'}
+                                  </div>
+                                </td>
+                                <td className="px-4 sm:px-5 py-3 text-right font-mono tabular-nums whitespace-nowrap">
+                                  <div className="font-bold text-amber-400">{m.salesCount} active</div>
+                                  <div className="text-[10px] text-gray-500">
+                                    {m.totalOrdersCount} total · ₹{(Number(m.grossSales) || 0).toFixed(2)}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        ) : (
+                          <tr>
+                            <td colSpan={6} className="px-4 py-8 text-center text-xs text-gray-500">
+                              No monthly records yet.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                      {allMonths.length > 0 && (
+                        <tfoot>
+                          <tr className="border-t border-white/10 bg-white/[0.03] text-xs font-bold">
+                            <td className="px-4 sm:px-5 py-3 text-gray-300">All-Time Total ({allMonths.length} mo)</td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-purple-400">
+                              +{totals.usersAdded}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-emerald-400">
+                              ₹{totals.spend.toFixed(2)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-white">
+                              ₹{totals.spend.toFixed(2)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-mono tabular-nums text-cyan-400">
+                              ₹{totals.fundAdded.toFixed(2)}
+                              <span className="block text-[10px] font-normal text-gray-500">
+                                {totals.depositsCount} deposits
+                              </span>
+                            </td>
+                            <td className="px-4 sm:px-5 py-3 text-right font-mono tabular-nums text-amber-400">
+                              {totals.salesCount} active
+                              <span className="block text-[10px] font-normal text-gray-500">
+                                {totals.totalOrdersCount} total orders
+                              </span>
+                            </td>
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Analytics Charts */}
             <Suspense
