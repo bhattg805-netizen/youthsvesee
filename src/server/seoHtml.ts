@@ -165,9 +165,13 @@ async function getCachedActiveTheme(): Promise<'default' | 'charcoal-orange'> {
 let cachedPublishedBlogs: Array<{ slug: string; title: string; excerpt: string }> = [];
 let cachedPublishedBlogsAt = 0;
 
+export function invalidateSeoBlogsCache() {
+  cachedPublishedBlogsAt = 0;
+}
+
 async function getCachedPublishedBlogsForSsr() {
   const now = Date.now();
-  if (now - cachedPublishedBlogsAt < 60_000) {
+  if (now - cachedPublishedBlogsAt < 60_000 && cachedPublishedBlogs.length > 0) {
     return cachedPublishedBlogs;
   }
   try {
@@ -181,7 +185,7 @@ async function getCachedPublishedBlogsForSsr() {
       .from(blogs)
       .where(eq(blogs.status, 'published'))
       .orderBy(desc(blogs.createdAt))
-      .limit(12);
+      .limit(100);
 
     cachedPublishedBlogs = rows.map((b) => ({
       slug: (b.slug || String(b.id)).trim(),
@@ -277,6 +281,8 @@ function buildSsrBodyHtml(
     content?: string;
     author?: string;
     category?: string;
+    coverImage?: string;
+    publishedIso?: string;
   } | null,
   blogListingItems: Array<{ slug: string; title: string; excerpt: string }>,
   servicesSummary: {
@@ -367,18 +373,65 @@ function buildSsrBodyHtml(
   let mainContent = '';
 
   if (matchedArticle) {
-    const paragraphs = (matchedArticle.content || matchedArticle.excerpt || '')
+    const safeCover =
+      matchedArticle.coverImage &&
+      /^(https?:\/\/|\/)/i.test(matchedArticle.coverImage.trim())
+        ? matchedArticle.coverImage.trim()
+        : '';
+    const coverHtml = safeCover
+      ? `<img src="${escapeHtmlAttr(safeCover)}" alt="${escapeHtmlAttr(matchedArticle.title)}" width="960" height="540" style="width:100%;max-height:420px;object-fit:cover;border-radius:16px;margin:14px 0;" />`
+      : '';
+    const dateLabel = matchedArticle.publishedIso
+      ? `<time datetime="${escapeHtmlAttr(matchedArticle.publishedIso)}">${escapeHtmlText(
+          new Date(matchedArticle.publishedIso).toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+          })
+        )}</time>`
+      : '';
+    const contentBlocks = (matchedArticle.content || matchedArticle.excerpt || '')
       .split(/\n+/)
-      .filter((p) => p.trim().length > 0)
-      .slice(0, 16)
-      .map((p) => `<p style="margin:0 0 12px;line-height:1.65;">${escapeHtmlText(p)}</p>`)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .slice(0, 150)
+      .map((line) => {
+        if (line.startsWith('### ')) {
+          return `<h3 style="font-size:1.1rem;font-weight:700;margin:16px 0 8px;color:${pal.textPrimary};">${escapeHtmlText(line.slice(4))}</h3>`;
+        }
+        if (line.startsWith('## ') || line.startsWith('# ')) {
+          const text = line.replace(/^#{1,2}\s+/, '');
+          return `<h2 style="font-size:1.3rem;font-weight:700;margin:20px 0 8px;color:${pal.textPrimary};">${escapeHtmlText(text)}</h2>`;
+        }
+        if (/^[-*]\s+/.test(line)) {
+          return `<p style="margin:0 0 8px;padding-left:14px;line-height:1.65;">&bull; ${escapeHtmlText(line.replace(/^[-*]\s+/, ''))}</p>`;
+        }
+        return `<p style="margin:0 0 12px;line-height:1.7;">${escapeHtmlText(line)}</p>`;
+      })
       .join('');
+    const relatedHtml = blogListingItems.length > 0
+      ? `<section aria-label="More Guides" style="margin-top:24px;padding-top:16px;border-top:1px solid ${pal.border};">
+          <h2 style="font-size:15px;font-weight:700;margin:0 0 10px;color:${pal.textPrimary};">More Guides from YouthSMM</h2>
+          <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:14px;">
+            ${blogListingItems
+              .filter((item) => item.slug !== matchedArticle.slug)
+              .slice(0, 5)
+              .map(
+                (item) =>
+                  `<li><a href="/blog/${encodeHtmlUriComponent(item.slug)}" style="color:${pal.accentText};text-decoration:none;font-weight:600;">${escapeHtmlText(item.title)}</a></li>`
+              )
+              .join('')}
+          </ul>
+        </section>`
+      : '';
     mainContent = `<article class="ssr-card">
-      <nav aria-label="Breadcrumb" style="font-size:12px;color:#57534e;"><a href="/">Home</a> / <a href="/blog">Blog</a> / <span>${escapeHtmlText(matchedArticle.title)}</span></nav>
-      <h1 style="font-size:clamp(1.5rem,3vw,2.1rem);font-weight:700;margin:12px 0;color:#1c1917;">${escapeHtmlText(matchedArticle.title)}</h1>
-      <p style="color:#57534e;font-size:14px;">By ${escapeHtmlText(matchedArticle.author || 'YouthSMM Editorial Team')} &middot; ${escapeHtmlText(matchedArticle.category || 'Creator Growth')}</p>
-      <div style="margin-top:16px;color:#44403c;">${paragraphs}</div>
-      <p style="margin-top:20px;"><a href="/blog">&larr; Back to all YouthSMM Blog guides</a> &middot; <a href="/services">Explore SMM Services</a></p>
+      <nav aria-label="Breadcrumb" style="font-size:12px;color:${pal.textMuted};"><a href="/" style="color:${pal.textBody};">Home</a> / <a href="/blog" style="color:${pal.textBody};">Blog</a> / <span>${escapeHtmlText(matchedArticle.title)}</span></nav>
+      <h1 style="font-size:clamp(1.5rem,3vw,2.15rem);font-weight:700;margin:12px 0;color:${pal.textPrimary};">${escapeHtmlText(matchedArticle.title)}</h1>
+      <p style="color:${pal.textMuted};font-size:14px;">By ${escapeHtmlText(matchedArticle.author || 'YouthSMM Editorial Team')} &middot; ${escapeHtmlText(matchedArticle.category || 'Creator Growth')}${dateLabel ? ` &middot; ${dateLabel}` : ''}</p>
+      ${coverHtml}
+      <div style="margin-top:16px;color:${pal.textBody};">${contentBlocks}</div>
+      ${relatedHtml}
+      <p style="margin-top:20px;"><a href="/blog" style="color:${pal.accentText};font-weight:600;">&larr; Back to all YouthSMM Blog guides</a> &middot; <a href="/services" style="color:${pal.textBody};">Explore SMM Services</a></p>
     </article>`;
   } else if (normalizedPath === '/blog') {
     const articlesHtml = blogListingItems
@@ -558,7 +611,23 @@ function buildSsrBodyHtml(
           <div style="padding:12px 16px;border-radius:14px;background:${pal.accent};color:#fff;font-weight:700;font-size:14px;text-align:center;">Sign in</div>
         </div>
       </div>
-    </div>`;
+    </div>
+    ${
+      blogListingItems.length > 0
+        ? `<section aria-label="Latest Guides" style="margin-top:28px;padding:18px 20px;border-radius:20px;background:${pal.cardBg};border:1px solid ${pal.border};">
+            <h2 style="font-size:15px;font-weight:700;margin:0 0 10px;color:${pal.textPrimary};">Latest Guides &amp; Blog Posts</h2>
+            <ul style="margin:0;padding-left:18px;display:flex;flex-wrap:wrap;gap:8px 24px;font-size:13px;">
+              ${blogListingItems
+                .slice(0, 6)
+                .map(
+                  (art) =>
+                    `<li><a href="/blog/${encodeHtmlUriComponent(art.slug)}" style="color:${pal.accentText};text-decoration:none;font-weight:600;">${escapeHtmlText(art.title)}</a></li>`
+                )
+                .join('')}
+            </ul>
+          </section>`
+        : ''
+    }`;
   }
 
   return `${ssrHeroStyles}<div style="min-height:100vh;background:${pal.pageBg};color:${pal.textPrimary};font-family:Inter,system-ui,-apple-system,sans-serif;">
@@ -645,7 +714,7 @@ export async function renderSeoHtml(req: Request, templateHtml: string): Promise
       const { ['@context']: _ctx, ...faqNode } = faq;
       schemaGraph.push(faqNode);
     }
-    if (normalizedPath === '/blog') {
+    if (normalizedPath === '/' || normalizedPath === '/blog') {
       const dbBlogs = await getCachedPublishedBlogsForSsr();
       const seen = new Set(dbBlogs.map((d) => d.slug));
       blogListingItems = [
@@ -661,14 +730,15 @@ export async function renderSeoHtml(req: Request, templateHtml: string): Promise
       servicesSummary = await getCachedPublicServicesForSsr();
     }
   } else if (normalizedPath.startsWith('/blog/')) {
-    const slugParam = decodeURIComponent(rawPath.replace(/^\/blog\//i, '').replace(/\/+$/, ''));
+    const slugParam = decodeURIComponent(rawPath.replace(/^\/blog\//i, '').replace(/\/+$/, '')).trim();
+    const slugLower = slugParam.toLowerCase();
 
     // 1. Check built-in editorial articles
-    const staticMatch = EDITORIAL_BLOG_ARTICLES.find((a) => a.slug === slugParam);
+    const staticMatch = EDITORIAL_BLOG_ARTICLES.find((a) => a.slug.toLowerCase() === slugLower);
     if (staticMatch) {
       matchedArticle = staticMatch;
     } else {
-      // 2. Check published blogs in PostgreSQL
+      // 2. Check published blogs in PostgreSQL (case-insensitive slug match)
       try {
         const isNumericId = /^\d+$/.test(slugParam);
         const rows = await db
@@ -685,7 +755,9 @@ export async function renderSeoHtml(req: Request, templateHtml: string): Promise
           .where(
             and(
               eq(blogs.status, 'published'),
-              isNumericId ? eq(blogs.id, parseInt(slugParam, 10)) : eq(blogs.slug, slugParam)
+              isNumericId
+                ? eq(blogs.id, parseInt(slugParam, 10))
+                : sql`lower(${blogs.slug}) = ${slugLower}`
             )
           )
           .limit(1);
@@ -703,6 +775,16 @@ export async function renderSeoHtml(req: Request, templateHtml: string): Promise
             category: 'Tutorial & Guide',
             coverImage: b.coverImage || undefined,
           };
+          const dbBlogs = await getCachedPublishedBlogsForSsr();
+          const seen = new Set(dbBlogs.map((d) => d.slug));
+          blogListingItems = [
+            ...dbBlogs,
+            ...EDITORIAL_BLOG_ARTICLES.filter((a) => !seen.has(a.slug)).map((a) => ({
+              slug: a.slug,
+              title: a.title,
+              excerpt: a.excerpt,
+            })),
+          ];
         }
       } catch (err) {
         console.warn('[SEO HTML] Blog lookup warning:', err);

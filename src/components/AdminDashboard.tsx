@@ -9182,6 +9182,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           </td>
                           <td className="px-6 py-4 text-right">
                             <div className="flex items-center justify-end space-x-3">
+                              {blog.status === 'published' && (
+                                <>
+                                  <a
+                                    href={`/blog/${encodeURIComponent(blog.slug || String(blog.id))}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-emerald-400 hover:text-emerald-300 font-semibold text-xs"
+                                    title="Open live SEO page"
+                                  >
+                                    View
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const liveUrl = `${window.location.origin}/blog/${encodeURIComponent(blog.slug || String(blog.id))}`;
+                                      navigator.clipboard?.writeText(liveUrl);
+                                      showSuccess('Blog URL copied for Google Search Console!');
+                                    }}
+                                    className="text-purple-400 hover:text-purple-300 font-semibold text-xs"
+                                    title="Copy full blog URL"
+                                  >
+                                    Copy URL
+                                  </button>
+                                </>
+                              )}
                               <button
                                 onClick={() => {
                                   setSelectedBlogForEdit(blog);
@@ -9274,7 +9299,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                             const suggestedSlug = val
                               .toLowerCase()
                               .replace(/[^a-z0-9-_]/g, '-')
-                              .replace(/-+/g, '-');
+                              .replace(/-+/g, '-')
+                              .replace(/^-|-$/g, '');
                             
                             setBlogForm({
                               ...blogForm,
@@ -9300,6 +9326,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ token, onGoToUse
                           onChange={(e) => setBlogForm({ ...blogForm, slug: e.target.value })}
                           className="w-full px-4 py-3 rounded-xl bg-[#0b101f] border border-white/10 text-white placeholder-gray-600 focus:outline-none focus:border-purple-500 transition-colors font-mono text-xs"
                         />
+                        <div className="text-[10px] text-gray-400 font-mono truncate">
+                          Live URL: <span className="text-emerald-400">https://www.youthsmm.com/blog/{(blogForm.slug || 'your-post-slug').toLowerCase().replace(/[^a-z0-9-_]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')}</span>
+                        </div>
+                        {blogForm.status !== 'draft' && (
+                          <div className="text-[10px] text-emerald-400/90 font-medium">
+                            Published posts auto-add to /sitemap.xml with SSR Article schema &amp; index, follow.
+                          </div>
+                        )}
                       </div>
                     </div>
 

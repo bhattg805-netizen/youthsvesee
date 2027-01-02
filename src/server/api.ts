@@ -28,7 +28,7 @@ import {
   rewardTransactions,
 } from '../db/schema';
 import { getSupabaseServer, syncPaymentToSupabase, syncUserBalanceToSupabase } from './supabase';
-import { invalidateSeoThemeCache } from './seoHtml';
+import { invalidateSeoThemeCache, invalidateSeoBlogsCache } from './seoHtml';
 import { verifyPaymentWithOfficialProvider } from './paymentVerification';
 import { clampDiscountPercent, getDiscountedRate } from '../lib/pricing';
 import { computeUserLevel } from '../lib/levels';
@@ -11198,10 +11198,11 @@ router.get('/blogs/:identifier', async (req, res) => {
   try {
     const { identifier } = req.params;
     const isId = /^\d+$/.test(identifier);
+    const idLower = identifier.trim().toLowerCase();
 
-    const condition = isId 
+    const identifierMatch = isId
       ? eq(blogs.id, parseInt(identifier, 10))
-      : eq(blogs.slug, identifier);
+      : sql`lower(${blogs.slug}) = ${idLower}`;
 
     const result = await db.select({
       id: blogs.id,
@@ -11217,7 +11218,7 @@ router.get('/blogs/:identifier', async (req, res) => {
     })
     .from(blogs)
     .leftJoin(users, eq(blogs.authorId, users.id))
-    .where(condition)
+    .where(and(eq(blogs.status, 'published'), identifierMatch))
     .limit(1);
 
     if (result.length === 0) {
@@ -11319,6 +11320,8 @@ router.post('/admin/blogs', requireAdmin, async (req: AuthRequest, res) => {
       console.warn('Blog log activity error:', logErr);
     }
 
+    invalidateSeoBlogsCache();
+
     res.status(201).json(newBlog);
   } catch (error: any) {
     console.error('Failed to create blog:', error);
@@ -11385,6 +11388,8 @@ router.put('/admin/blogs/:id', requireAdmin, async (req: AuthRequest, res) => {
       console.warn('Blog log activity error:', logErr);
     }
 
+    invalidateSeoBlogsCache();
+
     res.json(updatedBlog);
   } catch (error: any) {
     console.error('Failed to update blog:', error);
@@ -11405,6 +11410,8 @@ router.delete('/admin/blogs/:id', requireAdmin, async (req: AuthRequest, res) =>
     await db.delete(blogs).where(eq(blogs.id, id));
 
     await logActivity(req.user?.id || null, 'Delete Blog', `Deleted blog post: "${existingBlog[0].title}"`, req.ip);
+
+    invalidateSeoBlogsCache();
 
     res.json({ success: true, message: 'Blog post deleted successfully.' });
   } catch (error) {

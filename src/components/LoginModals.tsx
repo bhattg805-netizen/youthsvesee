@@ -153,7 +153,8 @@ export const LoginModals: React.FC<LoginModalsProps> = ({
       return;
     }
     if (activeBlogSlug) {
-      const matched = allArticles.find((a) => a.slug === activeBlogSlug);
+      const target = activeBlogSlug.toLowerCase();
+      const matched = allArticles.find((a) => String(a.slug || '').toLowerCase() === target);
       if (matched) setSelectedBlog(matched);
     } else {
       setSelectedBlog(null);

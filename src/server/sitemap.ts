@@ -274,7 +274,8 @@ export async function sitemapHandler(req: Request, res: Response): Promise<void>
     const xml = await generateSitemapXml(baseUrl);
 
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300');
+    res.setHeader('X-Robots-Tag', 'noindex, follow');
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300');
     res.status(200).send(xml);
   } catch (error) {
     console.error('[SITEMAP ERROR]', error);
