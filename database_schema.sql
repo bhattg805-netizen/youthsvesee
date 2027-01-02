@@ -63,8 +63,9 @@ CREATE TABLE IF NOT EXISTS services (
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  service_id INTEGER REFERENCES services(id) ON DELETE SET NULL,
   service_name TEXT,
+  provider_name TEXT,
   link TEXT NOT NULL,
   quantity INTEGER NOT NULL,
   charge DOUBLE PRECISION NOT NULL,

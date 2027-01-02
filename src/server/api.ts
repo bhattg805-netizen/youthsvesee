@@ -10246,12 +10246,62 @@ router.post('/admin/services/bulk-discount', requireAdmin, async (req: AuthReque
   }
 });
 
+// Runtime safeguard: guarantee orders.service_id is nullable with ON DELETE SET NULL even on legacy databases
+let ordersFkSafeChecked = false;
+async function ensureOrdersServiceFkSafe() {
+  if (ordersFkSafeChecked) return;
+  try {
+    await db.execute(sql`ALTER TABLE orders ALTER COLUMN service_id DROP NOT NULL`);
+    await db.execute(sql`
+      DO $$
+      DECLARE r RECORD;
+      BEGIN
+        FOR r IN (
+          SELECT con.conname
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)
+          WHERE rel.relname = 'orders'
+            AND con.contype = 'f'
+            AND att.attname = 'service_id'
+            AND con.confdeltype <> 'n'
+        ) LOOP
+          EXECUTE format('ALTER TABLE orders DROP CONSTRAINT IF EXISTS %I', r.conname);
+        END LOOP;
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint con
+          JOIN pg_class rel ON rel.oid = con.conrelid
+          JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey)
+          WHERE rel.relname = 'orders'
+            AND con.contype = 'f'
+            AND att.attname = 'service_id'
+            AND con.confdeltype = 'n'
+        ) THEN
+          ALTER TABLE orders
+            ADD CONSTRAINT orders_service_id_fkey
+            FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE SET NULL;
+        END IF;
+      END $$;
+    `);
+    ordersFkSafeChecked = true;
+  } catch (err) {
+    console.warn('[ORDER FK SAFEGUARD NOTICE]:', err);
+  }
+}
+
 // Admin: Delete Service
 router.delete('/admin/services/:id', requireAdmin, async (req: AuthRequest, res) => {
   try {
     const srvId = parseInt(req.params.id);
+    if (isNaN(srvId)) {
+      return res.status(400).json({ error: 'Invalid service ID.' });
+    }
 
-    // 1. Snapshot original service & provider names, then detach orders so history is NEVER deleted
+    // 0. Guarantee live DB schema will never cascade-delete orders when a service is removed
+    await ensureOrdersServiceFkSafe();
+
+    // 1. Snapshot original service & provider names, then strictly detach orders so history is NEVER deleted
     await snapshotOrderHistoryForServices([srvId]);
     await db.update(orders).set({ serviceId: null }).where(eq(orders.serviceId, srvId));
 
@@ -10262,7 +10312,7 @@ router.delete('/admin/services/:id', requireAdmin, async (req: AuthRequest, res)
     await db.delete(services).where(eq(services.id, srvId));
 
     invalidateCatalogCache();
-    await logActivity(req.user?.id || null, 'Delete Service', `Deleted service ID: ${srvId}`, req.ip);
+    await logActivity(req.user?.id || null, 'Delete Service', `Deleted service ID: ${srvId} (orders history preserved)`, req.ip);
     res.json({ success: true });
   } catch (error) {
     console.error('Failed to delete service:', error);
@@ -10283,6 +10333,8 @@ router.post('/admin/services/bulk-delete', requireAdmin, async (req: AuthRequest
       return res.status(400).json({ error: 'No valid service IDs provided.' });
     }
 
+    await ensureOrdersServiceFkSafe();
+
     const chunkArray = <T>(arr: T[], size: number): T[][] => {
       const chunks: T[][] = [];
       for (let i = 0; i < arr.length; i += size) {
@@ -10296,7 +10348,7 @@ router.post('/admin/services/bulk-delete', requireAdmin, async (req: AuthRequest
 
     for (const chunk of srvChunks) {
       try {
-        // 1. Snapshot original service & provider names, then detach orders so history is PERMANENTLY preserved
+        // 1. Snapshot original service & provider names, then strictly detach orders so history is PERMANENTLY preserved
         await snapshotOrderHistoryForServices(chunk);
         await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, chunk));
 
@@ -10318,14 +10370,14 @@ router.post('/admin/services/bulk-delete', requireAdmin, async (req: AuthRequest
             await db.delete(services).where(eq(services.id, singleId));
             totalDeleted++;
           } catch (singleErr) {
-            console.error(`[SINGLE SERVICE DELETE FAILED] ID: ${singleId}`, singleErr);
+            console.error(`[SINGLE SERVICE DELETE FAILED - ABORTED TO PROTECT ORDERS] ID: ${singleId}`, singleErr);
           }
         }
       }
     }
 
     invalidateCatalogCache();
-    await logActivity(req.user?.id || null, 'Bulk Delete Services', `Bulk deleted ${totalDeleted} service IDs: ${srvIds.join(', ')}`, req.ip);
+    await logActivity(req.user?.id || null, 'Bulk Delete Services', `Bulk deleted ${totalDeleted} service IDs (orders history preserved): ${srvIds.join(', ')}`, req.ip);
     res.json({ success: true, count: totalDeleted });
   } catch (error: any) {
     console.error('Failed to bulk delete services:', error);
@@ -10337,6 +10389,8 @@ router.post('/admin/services/bulk-delete', requireAdmin, async (req: AuthRequest
 async function safeDeleteCategories(catIds: number[]) {
   if (!catIds || catIds.length === 0) return { deletedCount: 0 };
 
+  await ensureOrdersServiceFkSafe();
+
   // Function to delete a single category and all its children safely
   const deleteSingleCategory = async (catId: number) => {
     try {
@@ -10345,31 +10399,22 @@ async function safeDeleteCategories(catIds: number[]) {
       const sIds = catServices.map(s => s.id);
 
       if (sIds.length > 0) {
-        // Snapshot original service & provider names, then detach orders so history is NEVER erased
+        // Snapshot original service & provider names, then strictly detach orders so history is NEVER erased
         await snapshotOrderHistoryForServices(sIds);
-        try {
-          await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, sIds));
-        } catch (_) {}
+        await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, sIds));
 
         try {
           await db.delete(favoriteServices).where(inArray(favoriteServices.serviceId, sIds));
         } catch (_) {}
 
-        try {
-          await db.delete(services).where(inArray(services.id, sIds));
-        } catch (_) {}
+        await db.delete(services).where(inArray(services.id, sIds));
       }
 
-      // Cleanup any remaining services under this category
-      try {
-        await db.delete(services).where(eq(services.categoryId, catId));
-      } catch (_) {}
-
-      // Delete the category
+      // Delete the category (any remaining services cascade only after orders are detached)
       await db.delete(categories).where(eq(categories.id, catId));
       return true;
     } catch (err) {
-      console.error(`[CATEGORY DELETE ERROR] Category #${catId}:`, err);
+      console.error(`[CATEGORY DELETE ERROR - ABORTED TO PROTECT ORDERS] Category #${catId}:`, err);
       return false;
     }
   };
@@ -10395,26 +10440,17 @@ async function safeDeleteCategories(catIds: number[]) {
       if (serviceIds.length > 0) {
         const serviceChunks = chunkArray(serviceIds, 50);
         for (const sChunk of serviceChunks) {
-          // Snapshot original service & provider names, then detach orders
+          // Snapshot original service & provider names, then strictly detach orders
           await snapshotOrderHistoryForServices(sChunk);
-          try {
-            await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, sChunk));
-          } catch (_) {}
+          await db.update(orders).set({ serviceId: null }).where(inArray(orders.serviceId, sChunk));
 
           try {
             await db.delete(favoriteServices).where(inArray(favoriteServices.serviceId, sChunk));
           } catch (_) {}
 
-          try {
-            await db.delete(services).where(inArray(services.id, sChunk));
-          } catch (_) {}
+          await db.delete(services).where(inArray(services.id, sChunk));
         }
       }
-
-      // Cleanup any remaining services for these categories
-      try {
-        await db.delete(services).where(inArray(services.categoryId, catChunk));
-      } catch (_) {}
 
       // Delete the categories
       await db.delete(categories).where(inArray(categories.id, catChunk));
@@ -10450,7 +10486,7 @@ router.post('/admin/categories/bulk-delete', requireAdmin, async (req: AuthReque
     const result = await safeDeleteCategories(catIds);
 
     invalidateCatalogCache();
-    await logActivity(req.user?.id || null, 'Bulk Delete Categories', `Bulk deleted ${result.deletedCount} category IDs: ${catIds.join(', ')}`, req.ip);
+    await logActivity(req.user?.id || null, 'Bulk Delete Categories', `Bulk deleted ${result.deletedCount} category IDs (orders history preserved): ${catIds.join(', ')}`, req.ip);
     res.json({ success: true, count: result.deletedCount });
   } catch (error: any) {
     console.error('Failed to bulk delete categories:', error);
@@ -10472,7 +10508,7 @@ router.delete('/admin/categories/:id', requireAdmin, async (req: AuthRequest, re
     }
 
     invalidateCatalogCache();
-    await logActivity(req.user?.id || null, 'Delete Category', `Deleted category ID: ${catId}`, req.ip);
+    await logActivity(req.user?.id || null, 'Delete Category', `Deleted category ID: ${catId} (orders history preserved)`, req.ip);
     res.json({ success: true });
   } catch (error: any) {
     console.error('Failed to delete category:', error);
@@ -10483,7 +10519,9 @@ router.delete('/admin/categories/:id', requireAdmin, async (req: AuthRequest, re
 // Admin: Bulk Clear Catalog (Delete all categories and services)
 router.delete('/admin/clear-catalog', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    // 1. Snapshot original service & provider names, then detach all orders so history & spent totals are PERMANENTLY preserved
+    await ensureOrdersServiceFkSafe();
+
+    // 1. Snapshot original service & provider names, then strictly detach all orders so history & spent totals are PERMANENTLY preserved
     await snapshotOrderHistoryForServices();
     await db.update(orders).set({ serviceId: null });
 

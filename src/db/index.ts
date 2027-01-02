@@ -1108,6 +1108,8 @@ export async function ensureSchemaReady(rawQueryFn: (sql: string) => Promise<any
       `ALTER TABLE orders ADD COLUMN IF NOT EXISTS service_name TEXT`,
       `ALTER TABLE orders ADD COLUMN IF NOT EXISTS provider_name TEXT`,
       `ALTER TABLE orders ADD COLUMN IF NOT EXISTS refill_status TEXT NOT NULL DEFAULT 'none'`,
+      `ALTER TABLE orders ALTER COLUMN service_id DROP NOT NULL`,
+      `DO $$ DECLARE r RECORD; BEGIN FOR r IN (SELECT con.conname FROM pg_constraint con JOIN pg_class rel ON rel.oid = con.conrelid JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey) WHERE rel.relname = 'orders' AND con.contype = 'f' AND att.attname = 'service_id' AND con.confdeltype <> 'n') LOOP EXECUTE format('ALTER TABLE orders DROP CONSTRAINT IF EXISTS %I', r.conname); END LOOP; IF NOT EXISTS (SELECT 1 FROM pg_constraint con JOIN pg_class rel ON rel.oid = con.conrelid JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY(con.conkey) WHERE rel.relname = 'orders' AND con.contype = 'f' AND att.attname = 'service_id' AND con.confdeltype = 'n') THEN ALTER TABLE orders ADD CONSTRAINT orders_service_id_fkey FOREIGN KEY (service_id) REFERENCES services(id) ON DELETE SET NULL; END IF; END $$;`,
       `CREATE TABLE IF NOT EXISTS payments (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, amount DOUBLE PRECISION NOT NULL, payment_method TEXT NOT NULL, transaction_id TEXT UNIQUE, status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMP NOT NULL DEFAULT NOW())`,
       `ALTER TABLE payments ADD COLUMN IF NOT EXISTS payment_method TEXT DEFAULT 'UPI'`,
       `ALTER TABLE payments ADD COLUMN IF NOT EXISTS transaction_id TEXT`,
