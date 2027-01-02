@@ -51,8 +51,16 @@
       })();
     </script>
 
-    <!-- Preload optimized header brand logo for fastest LCP -->
-    <link rel="preload" as="image" href="/assets/brand-logo-christmas.png" fetchpriority="high" />
+    <!-- Preload optimized responsive WebP header brand logo for fastest LCP -->
+    <link
+      rel="preload"
+      as="image"
+      type="image/webp"
+      href="/assets/brand-logo-christmas.webp"
+      imagesrcset="/assets/brand-logo-christmas-sm.webp 320w, /assets/brand-logo-christmas.webp 420w"
+      imagesizes="(max-width: 640px) 155px, 190px"
+      fetchpriority="high"
+    />
 
     <!-- Favicons & App Icons (Google Search, Browser Tab & iOS/Android PWA) -->
     <link rel="icon" href="/favicon.ico" sizes="any" />
@@ -219,17 +227,23 @@
     }
     </script>
 
-    <!-- Non-blocking Google Fonts Preload (Includes 800 weight for crisp headings without faux-bold) -->
+    <!-- Non-blocking Google Fonts (core body/display first; mono deferred so LCP stays instant) -->
     <link
       rel="preload"
       as="style"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap"
       onload="this.onload=null;this.rel='stylesheet'"
+    />
+    <link
+      rel="stylesheet"
+      media="print"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap"
+      onload="this.media='all'"
     />
     <noscript>
       <link
         rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       />
     </noscript>
 

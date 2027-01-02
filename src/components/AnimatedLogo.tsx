@@ -7,17 +7,35 @@ interface AnimatedLogoProps {
   showText?: boolean;
   theme?: 'dark' | 'light' | 'auto';
   badgeText?: string;
+  priority?: boolean;
 }
 
 const DEFAULT_BRAND_BANNER_LOGO = '/assets/brand-logo-christmas.png';
+const DEFAULT_BRAND_BANNER_WEBP_SET = '/assets/brand-logo-christmas-sm.webp 320w, /assets/brand-logo-christmas.webp 420w';
 
 export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
   className = '',
   size = 'md',
   theme = 'auto',
+  priority = true,
 }) => {
-  const [logoImg, setLogoImg] = React.useState<string>('');
-  const [siteName, setSiteName] = React.useState<string>('YouthSMM');
+  const [logoImg, setLogoImg] = React.useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      return localStorage.getItem('websiteLogo') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [siteName, setSiteName] = React.useState<string>(() => {
+    if (typeof window === 'undefined') return 'YouthSMM';
+    try {
+      const cachedName = localStorage.getItem('websiteName');
+      return cachedName && cachedName.toLowerCase() !== 'ethicalsmm' ? cachedName : 'YouthSMM';
+    } catch {
+      return 'YouthSMM';
+    }
+  });
 
   React.useEffect(() => {
     const syncFromSettings = (data?: Record<string, any> | null) => {
@@ -32,15 +50,6 @@ export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
         }
       }
     };
-
-    const cachedLogo = localStorage.getItem('websiteLogo');
-    const cachedName = localStorage.getItem('websiteName');
-    if (cachedLogo) setLogoImg(cachedLogo);
-    if (cachedName && cachedName.toLowerCase() !== 'ethicalsmm') {
-      setSiteName(cachedName);
-    } else {
-      setSiteName('YouthSMM');
-    }
 
     fetchPublicSettings().then(syncFromSettings);
 
@@ -84,6 +93,19 @@ export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
       ? 'border-stone-800/20 shadow-sm'
       : 'border-orange-500/25 shadow-md shadow-black/30';
 
+  const imgProps = {
+    alt: `${siteName || 'YouthSMM'} — SMM Panel`,
+    width: dims.w,
+    height: dims.h,
+    fetchPriority: (priority ? 'high' : 'low') as 'high' | 'low',
+    loading: (priority ? 'eager' : 'lazy') as 'eager' | 'lazy',
+    decoding: (priority ? 'sync' : 'async') as 'sync' | 'async',
+    referrerPolicy: 'no-referrer' as const,
+    className: `h-full w-auto max-w-full object-contain block ${
+      isDefaultBanner ? 'animated-logo-banner-img' : ''
+    }`,
+  };
+
   return (
     <div className={`inline-flex items-center select-none group ${className}`}>
       <div
@@ -93,18 +115,18 @@ export const AnimatedLogo: React.FC<AnimatedLogoProps> = ({
             : `rounded-xl overflow-hidden border bg-[#080808] ${borderTone}`
         } flex items-center justify-center transition-all duration-200 group-hover:scale-[1.02] active:scale-[0.98]`}
       >
-        <img
-          src={resolvedSrc}
-          alt={`${siteName || 'YouthSMM'} — SMM Panel`}
-          width={dims.w}
-          height={dims.h}
-          fetchPriority="high"
-          decoding="sync"
-          referrerPolicy="no-referrer"
-          className={`h-full w-auto max-w-full object-contain block ${
-            isDefaultBanner ? 'animated-logo-banner-img' : ''
-          }`}
-        />
+        {isDefaultBanner ? (
+          <picture className="h-full block">
+            <source
+              type="image/webp"
+              srcSet={DEFAULT_BRAND_BANNER_WEBP_SET}
+              sizes="(max-width: 640px) 155px, 190px"
+            />
+            <img src={DEFAULT_BRAND_BANNER_LOGO} {...imgProps} />
+          </picture>
+        ) : (
+          <img src={resolvedSrc} {...imgProps} />
+        )}
       </div>
     </div>
   );

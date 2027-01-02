@@ -88,10 +88,16 @@ async function startServer() {
         res.setHeader('Cache-Control', 'public, max-age=86400');
       } else if (filePath.endsWith('.svg')) {
         res.setHeader('Content-Type', 'image/svg+xml');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+      } else if (filePath.endsWith('.webp')) {
+        res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+      } else if (filePath.endsWith('.avif')) {
+        res.setHeader('Content-Type', 'image/avif');
+        res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
       } else if (filePath.endsWith('.png')) {
         res.setHeader('Content-Type', 'image/png');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=604800, stale-while-revalidate=86400' : 'public, max-age=86400');
       } else if (filePath.endsWith('.webmanifest')) {
         res.setHeader('Content-Type', 'application/manifest+json');
         res.setHeader('Cache-Control', 'public, max-age=86400');

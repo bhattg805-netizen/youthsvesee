@@ -76,12 +76,16 @@ export const LoginFooter: React.FC<LoginFooterProps> = ({
                 <img
                   src={websiteLogo}
                   alt={websiteName || 'YouthSMM'}
+                  width={140}
+                  height={32}
+                  loading="lazy"
+                  fetchPriority="low"
                   className="h-8 max-w-[150px] object-contain"
                   decoding="async"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <AnimatedLogo size="md" showText={true} />
+                <AnimatedLogo size="md" showText={true} priority={false} />
               )}
             </div>
 

@@ -6,8 +6,14 @@ import { fetchPublicSettings, prefetchUserCatalog } from './lib/api.ts';
 import { updateSeoMetadata, PAGE_SEO_REGISTRY } from './utils/seo.ts';
 
 import { LoginPage } from './components/LoginPage.tsx';
-import { SnowfallOverlay } from './components/SnowfallOverlay.tsx';
-import { PopupNotificationModal } from './components/PopupNotificationModal.tsx';
+
+// Defer non-critical visual overlays out of the initial critical bundle
+const SnowfallOverlay = lazy(() =>
+  import('./components/SnowfallOverlay.tsx').then((m) => ({ default: m.SnowfallOverlay }))
+);
+const PopupNotificationModal = lazy(() =>
+  import('./components/PopupNotificationModal.tsx').then((m) => ({ default: m.PopupNotificationModal }))
+);
 
 // Code-split authenticated dashboards and utility lookup so unauthenticated visitors never download heavy charts or admin tools
 const loadUserDashboardChunk = () => import('./components/UserDashboard.tsx');
@@ -486,14 +492,61 @@ function AppContent() {
     Boolean(firebaseUser && user && token) &&
     !isAdminPanelView;
 
+  const [mountSnowfall, setMountSnowfall] = useState(false);
+  const [mountPopup, setMountPopup] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isAdminPanelView) return;
+    const isReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    const isTouchOrMobile =
+      window.innerWidth < 768 ||
+      window.matchMedia?.('(pointer: coarse)').matches === true;
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    let idleId = 0;
+    let timerId = 0;
+    const run = () => {
+      if (!isTouchOrMobile && !isReducedMotion) {
+        setMountSnowfall(true);
+      }
+      setMountPopup(true);
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      idleId = w.requestIdleCallback(run, { timeout: 1200 });
+    } else {
+      timerId = window.setTimeout(run, 650);
+    }
+
+    return () => {
+      if (idleId && typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(idleId);
+      if (timerId) window.clearTimeout(timerId);
+    };
+  }, [isAdminPanelView]);
+
+  const shouldShowPopup =
+    !isAdminPanelView &&
+    !loading &&
+    mountPopup &&
+    publicSettings?.popupNotificationEnabled !== 'disabled';
+
   return (
     <div className="relative min-h-screen">
-      {!isAdminPanelView && <SnowfallOverlay />}
-      {!isAdminPanelView && !loading && (
-        <PopupNotificationModal
-          publicSettings={publicSettings}
-          page={isDashboardView ? 'dashboard' : 'landing'}
-        />
+      {!isAdminPanelView && mountSnowfall && (
+        <Suspense fallback={null}>
+          <SnowfallOverlay />
+        </Suspense>
+      )}
+      {shouldShowPopup && (
+        <Suspense fallback={null}>
+          <PopupNotificationModal
+            publicSettings={publicSettings}
+            page={isDashboardView ? 'dashboard' : 'landing'}
+          />
+        </Suspense>
       )}
       {renderActiveView()}
     </div>

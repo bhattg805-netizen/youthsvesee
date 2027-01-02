@@ -1,9 +1,9 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 
 interface ChristmasLightsProps {
   /** Horizontal inset classes to align cleanly with rounded pill headers or full-width bars */
   insetClassName?: string;
-  /** Number of bulbs on wide desktop screens (mobile automatically displays a lighter subset via CSS) */
+  /** Number of bulbs on wide desktop screens (mobile automatically renders a lighter subset) */
   variant?: 'pill' | 'full';
 }
 
@@ -24,15 +24,29 @@ const TWINKLE_CLASSES = [
 /** Natural scalloped cord drape offsets repeated across the strand */
 const DROP_OFFSETS = ['0px', '3px', '5px', '3px', '0px', '2px', '4px', '2px'] as const;
 
+function getBulbCountForWidth(variant: 'pill' | 'full' | string): number {
+  const desktopCount = variant === 'full' ? 28 : 24;
+  if (typeof window === 'undefined') return 10;
+  if (window.innerWidth < 640) return 10;
+  if (window.innerWidth < 1024) return 18;
+  return desktopCount;
+}
+
 export const ChristmasLights: React.FC<ChristmasLightsProps> = memo(({
   insetClassName,
   variant = 'pill',
 }) => {
-  const totalBulbs = variant === 'full' ? 28 : 24;
+  const [bulbCount, setBulbCount] = useState<number>(() => getBulbCountForWidth(variant));
+
+  useEffect(() => {
+    const syncCount = () => setBulbCount(getBulbCountForWidth(variant));
+    syncCount();
+    window.addEventListener('resize', syncCount, { passive: true });
+    return () => window.removeEventListener('resize', syncCount);
+  }, [variant]);
+
   const resolvedInset =
     insetClassName ?? (variant === 'full' ? 'left-0 right-0 px-1.5 sm:px-3' : 'left-3 right-3 sm:left-5 sm:right-5');
-
-  const bulbs = Array.from({ length: totalBulbs }, (_, i) => i);
 
   return (
     <div
@@ -56,22 +70,15 @@ export const ChristmasLights: React.FC<ChristmasLightsProps> = memo(({
 
       {/* Glowing mini bulbs */}
       <div className="relative flex items-start justify-around w-full">
-        {bulbs.map((idx) => {
+        {Array.from({ length: bulbCount }, (_, idx) => {
           const palette = BULB_PALETTE[idx % BULB_PALETTE.length];
           const twinkle = TWINKLE_CLASSES[idx % TWINKLE_CLASSES.length];
           const drop = DROP_OFFSETS[idx % DROP_OFFSETS.length];
-          // Keep mobile super light and uncrowded: show 10 bulbs on mobile, 18 on tablet, all on desktop
-          const responsiveVisibility =
-            idx >= 18
-              ? 'hidden lg:flex'
-              : idx >= 10
-              ? 'hidden sm:flex'
-              : 'flex';
 
           return (
             <span
               key={idx}
-              className={`${responsiveVisibility} flex-col items-center shrink-0`}
+              className="flex flex-col items-center shrink-0"
               style={{
                 paddingTop: drop,
               }}

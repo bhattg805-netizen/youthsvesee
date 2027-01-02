@@ -115,7 +115,9 @@ const REVERSE_MARQUEE_ITEMS = [...REVERSED_PLATFORMS, ...REVERSED_PLATFORMS];
 
 export const LoginPlatformMarquee: React.FC = () => {
   const sectionRef = useRef<HTMLElement>(null);
-  const [isVisible, setIsVisible] = useState(true);
+  const [isVisible, setIsVisible] = useState(
+    () => typeof window !== 'undefined' && typeof IntersectionObserver === 'undefined'
+  );
 
   useEffect(() => {
     const el = sectionRef.current;
@@ -124,7 +126,7 @@ export const LoginPlatformMarquee: React.FC = () => {
       ([entry]) => {
         setIsVisible(entry.isIntersecting);
       },
-      { rootMargin: '100px' }
+      { rootMargin: '150px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -144,7 +146,7 @@ export const LoginPlatformMarquee: React.FC = () => {
       />
 
       {/* Marquee Track Container with smooth GPU compositing (pauses automatically when scrolled off-screen) */}
-      <div className="w-full space-y-2.5 sm:space-y-4 overflow-hidden no-scrollbar" style={{ contain: 'layout style' }}>
+      <div className="w-full space-y-2.5 sm:space-y-4 overflow-hidden no-scrollbar" style={{ contain: 'layout style paint' }}>
         <div className={`flex w-max items-center animate-platform-marquee hover:[animation-play-state:paused] active:[animation-play-state:paused] space-x-2.5 sm:space-x-4 px-2 ${isVisible ? '' : 'marquee-paused'}`}>
           {MARQUEE_ITEMS.map((platform, idx) => (
             <div

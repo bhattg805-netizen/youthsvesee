@@ -825,6 +825,7 @@ body {
 
 .marquee-paused {
   animation-play-state: paused !important;
+  will-change: auto !important;
 }
 
 @media (max-width: 640px) {
@@ -1706,6 +1707,10 @@ html[data-theme="charcoal-orange"] .text-\[\#00b67a\] {
 }
 
 /* Header Christmas Fairy Lights (GPU-composited opacity twinkle, zero layout cost) */
+.xmas-lights-wrap {
+  contain: layout style;
+}
+
 .xmas-lights-wire {
   opacity: 0.9;
 }

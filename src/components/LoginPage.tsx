@@ -27,8 +27,6 @@ import { Service } from '../types.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { getApiUrl, safeParseResponse, fetchPublicSettings } from '../lib/api.ts';
 import { AnimatedLogo } from './AnimatedLogo.tsx';
-import { LoginFaqSection } from './LoginFaqSection.tsx';
-import { LoginFooter } from './LoginFooter.tsx';
 import { LoginLiveTicker } from './LoginLiveTicker.tsx';
 import { LoginStatsSection } from './LoginStatsSection.tsx';
 import { ChristmasLights } from './ChristmasLights.tsx';
@@ -41,6 +39,12 @@ const LoginModals = lazy(() =>
 );
 const LoginPlatformMarquee = lazy(() =>
   import('./LoginPlatformMarquee.tsx').then((m) => ({ default: m.LoginPlatformMarquee }))
+);
+const LoginFaqSection = lazy(() =>
+  import('./LoginFaqSection.tsx').then((m) => ({ default: m.LoginFaqSection }))
+);
+const LoginFooter = lazy(() =>
+  import('./LoginFooter.tsx').then((m) => ({ default: m.LoginFooter }))
 );
 
 type PublicCurrencyCode = 'INR' | 'USD' | 'EUR' | 'PKR';
@@ -1870,8 +1874,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
 
           {/* 2. AUTO-MOVING SOCIAL PLATFORMS MARQUEE */}
           {loginConfig.main.showPlatformMarquee && (
-            <div className="content-auto min-h-[68px] sm:min-h-[88px]">
-              <Suspense fallback={<div className="w-full py-3 sm:py-6 min-h-[68px] sm:min-h-[88px]" aria-hidden="true" />}>
+            <div className="content-auto min-h-[104px] sm:min-h-[152px]">
+              <Suspense fallback={<div className="w-full py-3 sm:py-6 min-h-[104px] sm:min-h-[152px]" aria-hidden="true" />}>
                 <LoginPlatformMarquee />
               </Suspense>
             </div>
@@ -1879,13 +1883,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
 
           {/* 3. FAQ SECTION */}
           {loginConfig.main.showFaqSection && (
-            <div className="content-auto">
-              <LoginFaqSection
-                isDedicatedFaqRoute={isFaqRoute}
-                heading={loginConfig.main.faqHeading}
-                subheading={loginConfig.main.faqSubheading}
-                items={loginConfig.main.faqItems}
-              />
+            <div className="content-auto min-h-[360px]">
+              <Suspense fallback={<div className="w-full py-10 sm:py-20 min-h-[360px]" aria-hidden="true" />}>
+                <LoginFaqSection
+                  isDedicatedFaqRoute={isFaqRoute}
+                  heading={loginConfig.main.faqHeading}
+                  subheading={loginConfig.main.faqSubheading}
+                  items={loginConfig.main.faqItems}
+                />
+              </Suspense>
             </div>
           )}
         </>
@@ -1893,29 +1899,31 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
 
       {/* 4. FOOTER */}
       {loginConfig.footer.showFooter && (
-        <LoginFooter
-          websiteName={websiteName}
-          websiteLogo={websiteLogo}
-          telegramUrl={loginConfig.header.telegramUrl}
-          footerConfig={loginConfig.footer}
-          onOpenCategory={(cat) => { handleOpenServicesCategory(cat); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenAboutUs={() => { closeAllPublicModals(); setShowAboutModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenBlog={() => { closeAllPublicModals(); setShowBlogModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenApi={() => { closeAllPublicModals(); setShowApiModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenChildPanels={() => { closeAllPublicModals(); setShowChildPanelsModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenAffiliates={() => { closeAllPublicModals(); setShowAffiliatesModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenTerms={() => { closeAllPublicModals(); setShowTermsModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenPrivacy={() => { closeAllPublicModals(); setShowPrivacyModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenSupport={() => { closeAllPublicModals(); setShowContactModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onOpenContact={() => { closeAllPublicModals(); setShowContactModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-          onScrollToFaq={handleScrollToFaq}
-          onOpenLogin={() => {
-            closeAllPublicModals();
-            setAuthMode('signin');
-            setIsLoginRoute(true);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        <Suspense fallback={<div className="w-full min-h-[280px] border-t border-[#EAE3D2] bg-[#FFFDF9]/95" aria-hidden="true" />}>
+          <LoginFooter
+            websiteName={websiteName}
+            websiteLogo={websiteLogo}
+            telegramUrl={loginConfig.header.telegramUrl}
+            footerConfig={loginConfig.footer}
+            onOpenCategory={(cat) => { handleOpenServicesCategory(cat); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenAboutUs={() => { closeAllPublicModals(); setShowAboutModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenBlog={() => { closeAllPublicModals(); setShowBlogModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenApi={() => { closeAllPublicModals(); setShowApiModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenChildPanels={() => { closeAllPublicModals(); setShowChildPanelsModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenAffiliates={() => { closeAllPublicModals(); setShowAffiliatesModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenTerms={() => { closeAllPublicModals(); setShowTermsModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenPrivacy={() => { closeAllPublicModals(); setShowPrivacyModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenSupport={() => { closeAllPublicModals(); setShowContactModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onOpenContact={() => { closeAllPublicModals(); setShowContactModal(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+            onScrollToFaq={handleScrollToFaq}
+            onOpenLogin={() => {
+              closeAllPublicModals();
+              setAuthMode('signin');
+              setIsLoginRoute(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Forgot Password Modal */}
